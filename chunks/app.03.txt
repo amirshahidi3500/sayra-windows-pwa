@@ -1,3 +1,282 @@
+& $('suPass').value || '').trim();
+      mob = S.cleanPhone ? S.cleanPhone(($('suMobile') && $('suMobile').value) || '') : (($('suMobile') && $('suMobile').value) || '').trim();
+    }
+    if (!u || !em || !pw || !mob) { showAuthError(T('errFillAllFields')); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { showAuthError(T('errBadEmail')); return; }
+    if (pw.length < 6) { showAuthError(T('errWeakPassword')); return; }
+    if (!S.sb || !S.ready || navigator.onLine === false) { showAuthError(T('errNet')); return; }
+
+    pendingSignup = { username: u, email: em, password: pw, mobile: mob };
+    var btn = $('btnSendSignupCode'); if (btn) btn.disabled = true;
+    try {
+      var r = await S.sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: true } });
+      if (r.error) {
+        var m = String(r.error.message || '').toLowerCase();
+        var isSmtp = (r.error.status >= 500) || /535|smtp|badcredentials|unexpected_failure|sending.*email/i.test(m);
+        showAuthError(isSmtp ? T('errSmtpFailed') : (r.error.status === 429 || m.indexOf('rate') >= 0 || m.indexOf('seconds') >= 0) ? T('errRateLimit') : T('errNet'));
+        return;
+      }
+      $('signupStep1').style.display = 'none';
+      $('signupStep2').style.display = 'flex';
+      toastKey('codeResent', 'info');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.confirmActivation = async function () {
+    hideAuthError();
+    var code = S.normDigits(($('suCode') && $('suCode').value) || '').trim().replace(/\s+/g, '');
+    if (!pendingSignup || !code) { showAuthError(T('errWrongCode')); return; }
+    var btn = $('btnConfirmSignup'); if (btn) btn.disabled = true;
+    try {
+      var v = await S.sb.auth.verifyOtp({ email: pendingSignup.email, token: code, type: 'email' });
+      if (v.error || !v.data || !v.data.user) { showAuthError(T('errWrongCode')); return; }
+      var uid = v.data.user.id;
+      var ex = await S.sb.from('hosts').select('id').eq('id', uid).maybeSingle();
+      if (ex.data) {
+        await S.sb.auth.signOut();
+        pendingSignup = null; backSignup1();
+        showAuthError(lang === 'en' ? 'This email is already registered.' : 'این ایمیل قبلاً ثبت‌نام شده است.');
+        return;
+      }
+      var pwRes = await S.sb.auth.updateUser({ password: pendingSignup.password });
+      var samePw = pwRes.error && (pwRes.error.code === 'same_password' || /different from the old/i.test(pwRes.error.message || ''));
+      if (pwRes.error && !samePw) { showAuthError(T('errWeakPassword')); return; }
+
+      var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', row = null, dbErr = null;
+      for (var attempt = 0; attempt < 5; attempt++) {
+        var rc = ''; for (var k = 0; k < 6; k++) rc += chars[Math.floor(Math.random() * chars.length)];
+        var ur = await S.sb.from('hosts').upsert({
+          id: uid, username: pendingSignup.username, email: pendingSignup.email,
+          mobile: pendingSignup.mobile, referral_code: rc
+        }).select().single();
+        row = ur.data; dbErr = ur.error;
+        if (!dbErr || dbErr.code !== '23505') break;
+      }
+      if (dbErr || !row) { showAuthError(T('errNet')); return; }
+      if (row.host_code && row.referral_code !== row.host_code) {
+        var r2 = await S.sb.from('hosts').update({ referral_code: row.host_code }).eq('id', uid).select().single();
+        if (!r2.error && r2.data) row = r2.data;
+      }
+      currentUser = {
+        role: 'host', uid: uid, username: row.username, email: row.email,
+        mobile: row.mobile, referralCode: row.referral_code || row.host_code
+      };
+      if (S.saveOfflineLogin) S.saveOfflineLogin(currentUser, pendingSignup.password);
+      pendingSignup = null;
+      enterApp();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.sendResetCode = async function (isResend) {
+    hideAuthError();
+    var em = (isResend && pendingReset) ? pendingReset.email : (($('forgotEmail') && $('forgotEmail').value) || '').trim().toLowerCase();
+    if (!em) { showAuthError(T('errFillAllFields')); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { showAuthError(T('errBadEmail')); return; }
+    if (!S.sb || !S.ready || navigator.onLine === false) { showAuthError(T('errNet')); return; }
+    var btn = $('btnSendResetCode'); if (btn) btn.disabled = true;
+    try {
+      var r = await S.sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: false } });
+      if (r.error) {
+        var m = String(r.error.message || '').toLowerCase();
+        var isSmtp = (r.error.status >= 500) || /535|smtp|badcredentials|unexpected_failure|sending.*email/i.test(m);
+        showAuthError(isSmtp ? T('errSmtpFailed') : (r.error.status === 429 || m.indexOf('rate') >= 0 || m.indexOf('seconds') >= 0) ? T('errRateLimit') : T('errBadCreds'));
+        return;
+      }
+      pendingReset = { email: em };
+      $('forgotStep1').style.display = 'none';
+      $('forgotStep2').style.display = 'flex';
+      toastKey('codeResent', 'info');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.confirmReset = async function () {
+    hideAuthError();
+    var code = S.normDigits(($('resetCode') && $('resetCode').value) || '').trim().replace(/\s+/g, '');
+    var pw = (($('resetPass') && $('resetPass').value) || '').trim();
+    if (!pendingReset || !code) { showAuthError(T('errWrongCode')); return; }
+    if (pw.length < 6) { showAuthError(T('errWeakPassword')); return; }
+    var btn = $('btnConfirmReset'); if (btn) btn.disabled = true;
+    try {
+      var v = await S.sb.auth.verifyOtp({ email: pendingReset.email, token: code, type: 'email' });
+      if (v.error || !v.data || !v.data.user) { showAuthError(T('errWrongCode')); return; }
+      var u = await S.sb.auth.updateUser({ password: pw });
+      var samePw = u.error && (u.error.code === 'same_password' || /different from the old/i.test(u.error.message || ''));
+      if (u.error && !samePw) { showAuthError(T('errNet')); return; }
+      await S.sb.auth.signOut();
+      var em = pendingReset.email; pendingReset = null;
+      if (S.saveOfflineLogin) S.saveOfflineLogin({ role: 'host', uid: (v.data.user && v.data.user.id) || '', email: em }, pw, true);
+      renderSavedLogins();
+      setHostMode('login');
+      if ($('hostEmail')) $('hostEmail').value = em;
+      if ($('hostPass')) $('hostPass').value = pw;
+      toastKey('saved');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.guestLoginSubmit = async function () {
+    hideAuthError();
+    var un = (($('guestUser') && $('guestUser').value) || '').trim();
+    var mob = S.cleanPhone ? S.cleanPhone(($('guestMobile') && $('guestMobile').value) || '') : (($('guestMobile') && $('guestMobile').value) || '').trim();
+    var ref = (($('guestRef') && $('guestRef').value) || '').trim();
+    if (!un || !mob || !ref) { showAuthError(T('errFillAllFields')); return; }
+
+    var netOffline = !S.sb || !S.ready || navigator.onLine === false;
+    if (!netOffline && S.checkCloudReachable) {
+      try { if (!(await S.checkCloudReachable(3500))) netOffline = true; } catch (e) {}
+    }
+    if (netOffline) {
+      var og = S.tryOfflineGuest ? S.tryOfflineGuest(mob, ref, un) : { ok: false };
+      if (!og.ok) { showAuthError(T('errOfflineNeedCache')); return; }
+      currentUser = { role: 'guest', uid: og.user.uid, username: un, hostUid: og.user.uid, offlineRestored: true };
+      connMode = connMode === 'online' ? 'sms' : connMode;
+      enterApp('guest');
+      return;
+    }
+
+    var btn = $('btnGuestLoginSubmit'); if (btn) btn.disabled = true;
+    try {
+      var fh = await S.sb.rpc('find_host_by_referral', { p_mobile: mob, p_referral: ref });
+      if (fh.error || !fh.data || !fh.data.length) { showAuthError(T('errHostNotFound')); return; }
+      var host = fh.data[0];
+      var an = await S.sb.auth.signInAnonymously();
+      if (an.error || !an.data || !an.data.user) { showAuthError(T('errHostNotFound')); return; }
+      currentUser = {
+        role: 'guest', uid: an.data.user.id, username: un,
+        hostUid: host.id, hostUsername: host.username, email: '', mobile: ''
+      };
+      if (S.saveOfflineGuest) S.saveOfflineGuest(mob, ref, un, host.id);
+      renderSavedLogins();
+      startGuestSession(un, mob, ref);
+      enterApp();
+    } catch (e) {
+      var og2 = S.tryOfflineGuest ? S.tryOfflineGuest(mob, ref, un) : { ok: false };
+      if (og2.ok) {
+        currentUser = { role: 'guest', uid: og2.user.uid, username: un, hostUid: og2.user.uid, offlineRestored: true };
+        connMode = 'sms';
+        enterApp('guest');
+        return;
+      }
+      showAuthError(T('errHostNotFound'));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  function applyQrGuestText(text) {
+    var s = String(text || '').trim();
+    if (!s) return false;
+    var ref = '', mob = '';
+    try {
+      var u = new URL(s.replace(/^rayka:\/\/join/i, 'https://sayra.local/join'));
+      ref = u.searchParams.get('ref') || '';
+      mob = u.searchParams.get('hm') || u.searchParams.get('mobile') || '';
+    } catch (e) {}
+    if (!ref) {
+      var mRef = s.match(/(SAYRA-[A-Z0-9-]+)/i);
+      if (mRef) ref = mRef[1].toUpperCase();
+    }
+    if (!mob) {
+      var mMob = s.match(/(?:\+?98|0)9\d{9}/);
+      if (mMob) mob = mMob[0];
+    }
+    if (!ref && !mob) {
+      try { var j = JSON.parse(s); ref = j.ref || j.referralCode || ''; mob = j.hm || j.mobile || ''; } catch (e) {}
+    }
+    if (!ref && !mob) return false;
+    if (mob && $('guestMobile')) $('guestMobile').value = mob;
+    if (ref && $('guestRef')) $('guestRef').value = ref;
+    stopQrScanner();
+    toastKey('scanOk');
+    return true;
+  }
+
+  window.stopQrScanner = function () {
+    if (qrRaf) { cancelAnimationFrame(qrRaf); qrRaf = 0; }
+    qrBusy = false;
+    if (qrStream) {
+      try { qrStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+      qrStream = null;
+    }
+    var v = $('qrScanVideo'); if (v) v.srcObject = null;
+    closeMd('qrScanMd');
+  };
+
+  window.openQrCameraScanner = function () {
+    $('qrScanMd').classList.add('s');
+    var v = $('qrScanVideo'), msg = $('qrScanMsg');
+    msg.textContent = T('scanSearching');
+    if (typeof window.jsQR !== 'function' && window.__sayraEnsure) {
+      window.__sayraEnsure('jsqr').catch(function () {});
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      msg.textContent = T('scanNoCam');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+      .then(function (stream) {
+        qrStream = stream;
+        v.srcObject = stream;
+        return v.play();
+      })
+      .then(function () {
+        var detector = ('BarcodeDetector' in window) ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+        var cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+        var scanFrame = function () {
+          if (!qrStream) return;
+          if (v.readyState >= 2 && !qrBusy) {
+            qrBusy = true;
+            var checkText = function (txt) {
+              qrBusy = false;
+              if (txt && !applyQrGuestText(txt)) msg.textContent = T('scanBadQr');
+            };
+            if (detector) {
+              detector.detect(v).then(function (res) {
+                checkText(res && res[0] && res[0].rawValue);
+              }).catch(function () { qrBusy = false; });
+            } else if (typeof window.jsQR === 'function') {
+              var w = 480, h = Math.round(w * (v.videoHeight || 360) / (v.videoWidth || 480)) || 360;
+              cv.width = w; cv.height = h; cx.drawImage(v, 0, 0, w, h);
+              var img = cx.getImageData(0, 0, w, h);
+              var code = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+              checkText(code && code.data);
+            } else {
+              qrBusy = false;
+            }
+          }
+          qrRaf = requestAnimationFrame(scanFrame);
+        };
+        qrRaf = requestAnimationFrame(scanFrame);
+      })
+      .catch(function () { msg.textContent = T('scanNoCam'); });
+  };
+
+  window.decodeQrFromFile = function (inp) {
+    var f = inp && inp.files && inp.files[0]; if (!f) return;
+    var url = URL.createObjectURL(f), im = new Image();
+    im.onload = function () {
+      var runDecode = function () {
+        var cv = document.createElement('canvas');
+        cv.width = im.width; cv.height = im.height;
+        var cx = cv.getContext('2d', { willReadFrequently: true });
+        cx.drawImage(im, 0, 0);
+        URL.revokeObjectURL(url);
+        if (typeof window.jsQR === 'function') {
+          var img = cx.getImageData(0, 0, cv.width, cv.height);
+          var code = window.jsQR(img.data, cv.width, cv.height);
+          if (!code || !applyQrGuestText(code.data)) $('qrScanMsg').textContent = T('scanBadQr');
+        } else {
+          $('qrScanMsg').textContent = T('scanBadQr');
+        }
+        inp.value = '';
+      };
       if (typeof window.jsQR !== 'function' && window.__sayraEnsure) {
         window.__sayraEnsure('jsqr').then(runDecode).catch(runDecode);
       } else runDecode();
@@ -297,479 +576,4 @@
       });
       if (!buoys.some(function (x) { return x.id === activeBuoyId; })) {
         activeBuoyId = buoys[0] ? buoys[0].id : null;
-        pendingBuoyId = activeBuoyId;
-        detailBuoyId = activeBuoyId;
-      }
-      persistBuoySnapshot();
-      applyBuoy(activeBuoyId);
-      if (window.SayraImuHorizon) window.SayraImuHorizon.redrawNow();
-      renderFleet();
-      startPairPoll();
-    } catch (e) {}
-  }
-
-  async function fetchLatestTelemetryForAllBuoys() {
-    if (!S.sb || !S.ready || !buoys.length || navigator.onLine === false) return;
-    try {
-      var ids = buoys.map(function (b) { return b.id; });
-      var res = await S.sb.from('telemetry').select('*').in('buoy_id', ids)
-        .order('device_ts', { ascending: false, nullsFirst: false })
-        .order('created_at', { ascending: false }).limit(500);
-      if (res.error || !Array.isArray(res.data)) return;
-      if (S.cacheTelemetryBatchLocally && res.data.length) {
-        S.cacheTelemetryBatchLocally(res.data, true);
-      }
-      var seen = {};
-      res.data.forEach(function (r) {
-        if (seen[r.buoy_id]) return;
-        seen[r.buoy_id] = true;
-        applyTelemetryRecord(r, { alreadyOnServer: true, silent: true, skipIdb: true });
-      });
-    } catch (e) {}
-  }
-
-  async function syncBuoyStatesFromBackend() {
-    if (!S.sb || !S.ready || !currentUser || !buoys.length || navigator.onLine === false) return;
-    try {
-      var ownerId = currentUser.role === 'host' ? currentUser.uid : currentUser.hostUid;
-      var res = await S.sb.from('buoys').select('id,name,location_name,meta,pair_status,pair_error,relay_phone,sim_number').eq('owner_id', ownerId);
-      if (!res.error && Array.isArray(res.data)) res.data.forEach(applyBuoyRowState);
-    } catch (e) {}
-  }
-
-  async function loadRelayKey() {
-    if (role !== 'host' || !S.sb || !S.ready || navigator.onLine === false) return;
-    try {
-      var res = await S.sb.rpc('get_my_relay_key');
-      if (!res.error && typeof res.data === 'string' && res.data) {
-        relayKeyValue = res.data;
-        if (S.setRelayKeyCached) S.setRelayKeyCached(relayKeyValue);
-        if ($('smsRelayKeyTxt')) $('smsRelayKeyTxt').textContent = relayKeyValue;
-      }
-    } catch (e) {}
-  }
-
-  async function startGuestSession(name, mobile, referral) {
-    if (!S.sb || !S.ready) return;
-    try {
-      var r = await S.sb.rpc('guest_session_start', {
-        p_mobile: mobile, p_referral: referral, p_name: name, p_user_agent: (navigator.userAgent || '').slice(0, 200)
-      });
-      if (!r.error && r.data) {
-        guestSessionId = r.data;
-        clearInterval(guestPingTimer);
-        guestPingTimer = setInterval(function () { if (guestSessionId && S.sb) S.sb.rpc('guest_session_ping', { p_id: guestSessionId }); }, 60000);
-      }
-    } catch (e) {}
-  }
-
-  window.loadGuestSessions = async function (showToast) {
-    if (role !== 'host' || !S.sb || !S.ready || navigator.onLine === false) return;
-    try {
-      var res = await S.sb.from('guest_sessions').select('*').order('login_at', { ascending: false }).limit(500);
-      if (res.error || !Array.isArray(res.data)) return;
-      guestLog = res.data;
-      renderGuestTable();
-      persistBuoySnapshot();
-      if (showToast) toastKey('guestsRefreshed', 'info');
-    } catch (e) {}
-  };
-
-  async function saveBuoyMeta(b, colPatch) {
-    if (!b) return;
-    b.meta = b.meta || {};
-    b.meta._metaTs = Date.now();
-    persistBuoySnapshot();
-    if (connMode === 'sms' && smsReceiver === 'proxy' && S.normalizeReceiverBase) {
-      try {
-        var pxBase = S.normalizeReceiverBase(localServerUrl);
-        if (pxBase) {
-          var pxUrl = pxBase + '/api/buoy-update';
-          var tk = (new URLSearchParams(location.search || '').get('k')) || (window.__RAYKA_LOCAL && (window.__RAYKA_LOCAL.k || window.__RAYKA_LOCAL.token)) || '';
-          if (tk) pxUrl += '?k=' + encodeURIComponent(tk);
-          fetch(pxUrl, {
-            method: 'POST',
-            headers: Object.assign({ 'Content-Type': 'application/json' }, tk ? { 'X-Local-Token': tk } : {}),
-            body: JSON.stringify(Object.assign({ buoy_id: b.id, meta: b.meta }, colPatch || {}))
-          }).catch(function () {});
-        }
-      } catch (e) {}
-    }
-    if (S.sb && S.ready && role === 'host' && connMode === 'online' && navigator.onLine !== false) {
-      try {
-        var upd = Object.assign({ meta: b.meta }, colPatch || {});
-        var r = await S.sb.from('buoys').update(upd).eq('id', b.id);
-        if (!r.error) return;
-      } catch (e) {}
-    }
-    if (S.markBuoyDirty && role === 'host') S.markBuoyDirty(b.id, colPatch || {}, b.meta);
-  }
-
-  function enterApp(r) {
-    role = (currentUser && currentUser.role) || r || role || 'host';
-    $('authScreen').classList.add('hidden');
-    $('appShell').style.display = 'block';
-    startOceanAuto();
-    var isHost = role === 'host';
-    $('userRoleBadge').textContent = T(isHost ? 'roleHostLabel' : 'roleGuestLabel');
-    $('userRoleBadge').classList.toggle('guest', !isHost);
-    [].forEach.call(document.querySelectorAll('[data-host-only="1"]'), function (el) { el.style.display = isHost ? '' : 'none'; });
-    if ($('sysTabGuestsBtn')) $('sysTabGuestsBtn').style.display = isHost ? '' : 'none';
-    $('ctlLockBadge').style.display = isHost ? 'none' : '';
-    if ($('refCodeTxt')) $('refCodeTxt').textContent = (currentUser && currentUser.referralCode) || '—';
-    if ($('smsRelayKeyTxt')) $('smsRelayKeyTxt').textContent = relayKeyValue || '—';
-
-    showSection('recent-data');
-    setConnMode(connMode);
-    initLiveMap();
-    applyBuoy(activeBuoyId);
-    renderFleet();
-    renderSupport();
-    renderGuestTable();
-    renderSmsLists();
-    updateFanUI();
-    updWifiSms();
-    if (window.renderPermissionsList) window.renderPermissionsList();
-    if (liveMap) setTimeout(function () { liveMap.invalidateSize(); focusLiveBuoy(curB()); }, 80);
-    if (!window.SAYRA_MAP && window.__sayraEnsure) {
-      window.__sayraEnsure('map').then(function () { try { window.dispatchEvent(new Event('sayra-map-ready')); } catch (e) {} }).catch(function () {});
-    }
-    lastClkSec = -1; tickClk(true);
-    try { localStorage.removeItem('sx_off_logged_out'); } catch (e) {}
-
-    if (window.SayraImuHorizon) {
-      window.SayraImuHorizon.setActive(curSection === 'recent-data');
-      window.SayraImuHorizon.redrawNow();
-    }
-
-    if (S.sb && S.ready && navigator.onLine !== false && !(window.__RAYKA_LOCAL)) {
-      if (isHost) {
-        loadRelayKey();
-        if (S.SecurityService) S.SecurityService.syncFromServer(false, currentUser && currentUser.uid);
-        startAlertWatch();
-        if ('Notification' in window && Notification.permission === 'granted' && S.ensurePushSubscription) {
-          S.ensurePushSubscription(false, role).then(updatePushStatusText);
-        }
-      }
-      Promise.resolve(S.syncAllToCloud ? S.syncAllToCloud({ connMode: connMode, role: role }) : null)
-        .then(function () { return loadFleetFromServer(); })
-        .then(function () { return fetchLatestTelemetryForAllBuoys(); })
-        .then(function () { return isHost ? loadGuestSessions(false) : null; });
-    }
-    toast(lang === 'en' ? (isHost ? 'Signed in as Host' : 'Signed in as Guest') : lang === 'ar' ? (isHost ? 'تم الدخول كمضيف' : 'تم الدخول كضيف') : (isHost ? 'با دسترسی میزبان وارد شدید' : 'با دسترسی مهمان وارد شدید'), 'info');
-  }
-  window.demoEnter = enterApp;
-
-  window.appLogout = async function () {
-    dr(false);
-    lockAllSensitive();
-    clearInterval(onlinePollTimer); onlinePollTimer = null;
-    clearInterval(localPollTimer); localPollTimer = null;
-    clearInterval(alertPollTimer); alertPollTimer = null;
-    clearInterval(pairPollTimer); pairPollTimer = null;
-    clearInterval(gsTimer); gsTimer = null;
-    clearBuoyRoute(); liveInitialFocusDone = false;
-    if (window.SayraImuHorizon) {
-      window.SayraImuHorizon.stopImuPoll();
-      window.SayraImuHorizon.setActive(false);
-    }
-    if (S.unsubscribeRealtime) S.unsubscribeRealtime();
-    stopSirenLoop();
-    try { if (S.removeThisDevicePush) await Promise.race([S.removeThisDevicePush(), new Promise(function (r) { setTimeout(r, 1200); })]); } catch (e) {}
-    if (guestSessionId && S.sb) {
-      var sid = guestSessionId; guestSessionId = null; clearInterval(guestPingTimer);
-      try { await Promise.race([S.sb.rpc('guest_session_end', { p_id: sid }), new Promise(function (r) { setTimeout(r, 1200); })]); } catch (e) {}
-    }
-    if (S.sb) try { await S.sb.auth.signOut(); } catch (e) {}
-    try { localStorage.setItem('sx_off_logged_out', '1'); } catch (e) {}
-    try { if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + (location.search || '')); } catch (e) {}
-    currentUser = null;
-    $('appShell').style.display = 'none';
-    $('authScreen').classList.remove('hidden');
-    if (window.renderSavedLogins) window.renderSavedLogins();
-    syncSmsFab();
-  };
-  window.demoLogout = window.appLogout;
-
-  function lockAllSensitive(exceptSec) {
-    if (exceptSec !== 'buoy-settings' && exceptSec !== 'buoy') {
-      bsUnlocked = false;
-      if ($('bsProtected')) $('bsProtected').classList.remove('open');
-    }
-    if (exceptSec !== 'guests') {
-      guestsUnlocked = false;
-      if ($('guestsProtected')) $('guestsProtected').classList.remove('open');
-    }
-    if (exceptSec !== 'relay-settings' && exceptSec !== 'smsSecrets') {
-      smsSecretsUnlocked = false;
-      if ($('smsSecretsProtected')) $('smsSecretsProtected').classList.remove('open');
-    }
-    if (exceptSec !== 'smsHistory') {
-      smsHistoryUnlocked = false;
-      if ($('smsHistoryProtected')) $('smsHistoryProtected').classList.remove('open');
-    }
-  }
-
-  /* ---------------- Navigation & Drawer + Auto Re-Lock ---------------- */
-  window.dr = function (open) { $('dr').classList.toggle('s', open); $('sc').classList.toggle('s', open); tone(open ? 580 : 420, 0.12); };
-
-  window.showSection = function (sec) {
-    if (role !== 'host' && sec !== 'recent-data' && sec !== 'buoy-detail') sec = 'recent-data';
-    /* Immediate PIN/Password re-lock whenever user leaves ANY section and enters/returns */
-    if (curSection !== sec) lockAllSensitive(null);
-    curSection = sec;
-    var mapSec = {
-      'recent-data': 'sec-recent-data', 'fleet': 'sec-fleet', 'buoy-detail': 'sec-buoy-detail',
-      'settings': 'sec-settings', 'buoy-settings': 'sec-buoy-settings', 'anchor-setup': 'sec-anchor',
-      'relay-settings': 'sec-relay-settings', 'support': 'sec-support'
-    };
-    Object.keys(mapSec).forEach(function (k) {
-      var el = $(mapSec[k]); if (el) el.classList.toggle('on', k === sec);
-    });
-    [].forEach.call(document.querySelectorAll('.nl[data-sec]'), function (btn) {
-      btn.classList.toggle('on', btn.dataset.sec === sec || (sec === 'anchor-setup' && btn.dataset.sec === 'buoy-settings'));
-    });
-    dr(false);
-    if (sec === 'recent-data' && liveMap) setTimeout(function () { liveMap.invalidateSize(); focusLiveBuoy(curB()); }, 160);
-    if (sec === 'buoy-detail') renderDetailPage();
-    if (sec === 'buoy-settings') loadBuoySettingsForm();
-    if (sec === 'settings') { updWifiSms(); if (window.renderPermissionsList) window.renderPermissionsList(); }
-    if (window.SayraImuHorizon) window.SayraImuHorizon.setActive(sec === 'recent-data');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  function stopOnlinePipeline() {
-    clearInterval(onlinePollTimer); onlinePollTimer = null;
-    if (S.unsubscribeRealtime) S.unsubscribeRealtime();
-  }
-  function stopLocalPolling() {
-    clearInterval(localPollTimer); localPollTimer = null;
-    if (window.SayraImuHorizon) window.SayraImuHorizon.stopImuPoll();
-  }
-
-  async function pollLocalNetwork() {
-    if (connMode === 'esp' && window.SayraEspBackend && window.SayraEspBackend.esp) {
-      if (espPollBusy) return;
-      espPollBusy = true;
-      try {
-        window.SayraEspBackend.esp.setBaseUrl(getEspBaseUrl());
-        if (!window.SayraEspBackend.hasTok()) await window.SayraEspBackend.esp.ensureAuth();
-        var snap = await window.SayraEspBackend.esp.pollOnce(true);
-        if (snap && snap.buoy) {
-          var targetRow = Object.assign({}, snap.buoy);
-          var targetTel = snap.live ? Object.assign({}, snap.live) : null;
-          var matched = buoys.find(function (x) { return x.id === targetRow.id; });
-          if (!matched && !snap.paired && buoys.length) {
-            var fb = curB();
-            if (fb) {
-              targetRow.id = fb.id;
-              targetRow.name = fb.name || targetRow.name;
-              if (targetTel) targetTel.buoy_id = fb.id;
-              matched = fb;
-            }
-          }
-          if (!matched) {
-            buoys.push(makeEmptyBuoy(targetRow));
-            applyBuoyRowState(targetRow, { forceEsp: true, skipFocus: false });
-            activeBuoyId = targetRow.id; pendingBuoyId = targetRow.id; detailBuoyId = targetRow.id;
-            renderFleet();
-          } else {
-            applyBuoyRowState(targetRow, { forceEsp: true, fastLive: true, skipFocus: true });
-            if (activeBuoyId !== targetRow.id) {
-              activeBuoyId = targetRow.id;
-              applyBuoy(targetRow.id, { skipFocus: true });
-            }
-          }
-          if (targetTel) {
-            applyTelemetryRecord(targetTel, {
-              alreadyOnServer: false, allowPending: true,
-              skipIdb: true, skipLoc: true, skipSnap: true, skipFocus: true, fastLive: true
-            });
-          }
-          if (Array.isArray(snap.alerts) && role === 'host') {
-            var nextAlerts = snap.alerts.filter(function (a) { return !a.acked_at && !isAlertRowAcked(a); });
-            var aKey = nextAlerts.map(function (a) { return a.id; }).join(',');
-            if (aKey !== espLastAlertKey) {
-              espLastAlertKey = aKey;
-              alertRows = nextAlerts;
-              renderAlertOverlay();
-            }
-          }
-          updateCloudStatusBar(false);
-        }
-      } catch (e) {} finally {
-        espPollBusy = false;
-      }
-      return;
-    }
-    if (connMode === 'esp' && S.pollNearEsp) {
-      var st = await S.pollNearEsp(getEspBaseUrl());
-      if (st && (st.buoy_id || st.id)) applyTelemetryRecord(Object.assign({ buoy_id: st.buoy_id || st.id }, st), { alreadyOnServer: false, allowPending: true, skipFocus: true });
-      return;
-    }
-    if (connMode === 'sms' && smsReceiver === 'proxy' && S.pollReceiverServer) {
-      var data = await S.pollReceiverServer(localServerUrl);
-      if (!data) return;
-      if (Array.isArray(data)) {
-        data.forEach(function (it) {
-          var raw = typeof it === 'string' ? it : (it && it.sms);
-          var p = raw && S.parseRaykaSms ? S.parseRaykaSms(raw, buoys) : null;
-          if (p && p.telemetry) applyTelemetryRecord(p.telemetry, { alreadyOnServer: false });
-        });
-      } else {
-        if (Array.isArray(data.buoys)) {
-          data.buoys.forEach(function (row) {
-            if (!buoys.some(function (x) { return x.id === row.id; })) buoys.push(makeEmptyBuoy(row));
-            applyBuoyRowState(row);
-          });
-        }
-        if (Array.isArray(data.telemetry)) {
-          data.telemetry.forEach(function (row) { applyTelemetryRecord(row, { alreadyOnServer: false }); });
-        }
-        if (Array.isArray(data.alerts) && role === 'host') {
-          alertRows = data.alerts.filter(function (a) { return !a.acked_at; });
-          renderAlertOverlay();
-        }
-      }
-      updateCloudStatusBar(true);
-    }
-  }
-
-  function startTelemetryPipeline() {
-    stopOnlinePipeline();
-    stopLocalPolling();
-    if (connMode === 'online') {
-      if (S.subscribeRealtime && S.ready && navigator.onLine !== false && !(window.__RAYKA_LOCAL)) {
-        S.subscribeRealtime(currentUser && currentUser.uid, {
-          isHost: role === 'host',
-          onTelemetry: function (row) { applyTelemetryRecord(row, { alreadyOnServer: true }); },
-          onBuoy: function (row) {
-            if (!row || !row.id) return;
-            if (!buoys.some(function (x) { return x.id === row.id; })) {
-              buoys.push(makeEmptyBuoy(row));
-              if (!activeBuoyId) activeBuoyId = row.id;
-            }
-            applyBuoyRowState(row);
-          },
-          onBuoyDelete: function (oldRow) {
-            if (!oldRow || !oldRow.id) return;
-            if (S.purgeBuoyIdb) S.purgeBuoyIdb(oldRow.id);
-            buoys = buoys.filter(function (x) { return x.id !== oldRow.id; });
-            if (activeBuoyId === oldRow.id) applyBuoy(buoys[0] ? buoys[0].id : null);
-            persistBuoySnapshot();
-            renderFleet();
-          },
-          onCommand: function () { syncBuoyStatesFromBackend(); },
-          onHost: function () { if (S.SecurityService && S.SecurityService.syncFromServer) S.SecurityService.syncFromServer(true, currentUser && currentUser.uid); },
-          onAlert: function () { fetchAlerts(); }
-        });
-      }
-      onlinePollTimer = setInterval(async function () {
-        if (connMode !== 'online' || document.hidden || navigator.onLine === false) return;
-        if (S.checkCloudReachable) {
-          var reach = await S.checkCloudReachable(2200);
-          if (!reach) { updateCloudStatusBar(false); return; }
-        }
-        syncBuoyStatesFromBackend();
-        fetchLatestTelemetryForAllBuoys();
-        if (role === 'host' && S.syncAllToCloud) S.syncAllToCloud({ connMode: connMode, role: role });
-      }, 15000);
-    } else if (connMode === 'esp' || (connMode === 'sms' && smsReceiver === 'proxy')) {
-      pollLocalNetwork();
-      localPollTimer = setInterval(pollLocalNetwork, connMode === 'esp' ? 350 : 2500);
-      if (connMode === 'esp' && window.SayraImuHorizon) {
-        window.SayraImuHorizon.startImuPoll(getEspBaseUrl(), function (imu) {
-          if (imu && $('attStatePill')) $('attStatePill').textContent = 'LIVE /IMU';
-          var cb = curB();
-          if (cb && imu) {
-            if (imu.roll != null && isFinite(Number(imu.roll))) cb.roll = Number(imu.roll);
-            if (imu.pitch != null && isFinite(Number(imu.pitch))) cb.pitch = Number(imu.pitch);
-            if (imu.yaw != null && isFinite(Number(imu.yaw))) cb.yaw = Number(imu.yaw);
-          }
-        });
-      }
-    }
-  }
-
-  /* ---------------- Connection Mode (Online, Near Buoy Wi-Fi, Receiver Hotspot) ---------------- */
-  function syncSmsFab() {}
-  window.setConnMode = function (m, rec) {
-    var prevMode = connMode;
-    connMode = m;
-    smsReceiver = (m === 'sms') ? 'proxy' : (rec || 'proxy');
-    document.body.classList.toggle('sx-map-online', m === 'online');
-    document.body.classList.toggle('sx-map-offline', m !== 'online');
-    var tag = $('connTag'), txt = $('connTagTxt'), sub = $('connTagSub');
-    tag.className = 'conn-tag' + (m === 'sms' ? ' sms' : m === 'esp' ? ' esp' : '');
-    txt.textContent = T(m === 'online' ? 'online' : 'offline');
-    sub.textContent = m === 'esp' ? T('subEsp') : m === 'sms' ? T('subSms') : '';
-    if ($('hdrChipTxt')) $('hdrChipTxt').textContent = T(m === 'online' ? 'connOnlineChip' : (m === 'esp' ? 'connEspChip' : 'connSmsChip'));
-    if ($('hdrLed')) $('hdrLed').style.setProperty('--c', m === 'online' ? 'var(--gr)' : (m === 'esp' ? 'var(--bl)' : 'var(--am)'));
-    if ($('btnModeOn')) $('btnModeOn').classList.toggle('on', m === 'online');
-    if ($('btnModeOff')) $('btnModeOff').classList.toggle('on', m !== 'online');
-    updateCloudStatusBar();
-    startTelemetryPipeline();
-    if (m === 'online' && prevMode !== 'online' && currentUser && navigator.onLine !== false && S.syncAllToCloud) {
-      S.syncAllToCloud({ connMode: 'online', role: role, force: true }).then(function () {
-        return loadFleetFromServer();
-      }).then(function () {
-        return fetchLatestTelemetryForAllBuoys();
-      }).then(function () {
-        if (role === 'host') fetchAlerts();
-      });
-    }
-    if (liveMap) setTimeout(function () { liveMap.invalidateSize(); }, 80);
-    if (detMap) setTimeout(function () { detMap.invalidateSize(); }, 80);
-  };
-
-  function updateCloudStatusBar(proxyActive) {
-    var row = $('cloudSyncRow'), led = $('cloudSyncLed'), txt = $('cloudSyncTxt');
-    if (!row || !txt) return;
-    if (connMode === 'esp') {
-      var up = window.__espReach === true;
-      row.style.color = up ? 'var(--gr)' : 'var(--bl)';
-      if (led) led.style.setProperty('--c', up ? 'var(--gr)' : 'var(--bl)');
-      txt.textContent = lang === 'en'
-        ? (up ? 'Near Buoy · Live Wi-Fi (192.168.4.1)' : 'Offline · Connecting to Buoy Wi-Fi (192.168.4.1)')
-        : (up ? 'نزدیک بویه · وای‌فای مستقیم زنده (192.168.4.1)' : 'آفلاین · در حال اتصال به وای‌فای بویه (192.168.4.1)');
-      return;
-    }
-    if (proxyActive && connMode === 'sms' && smsReceiver === 'proxy') {
-      row.style.color = 'var(--bl)';
-      if (led) led.style.setProperty('--c', 'var(--bl)');
-      txt.textContent = lang === 'en' ? 'Offline · Connected to receiver hotspot' : 'آفلاین · متصل به هات‌اسپات گوشی گیرنده';
-      return;
-    }
-    var ok = navigator.onLine !== false && connMode === 'online';
-    row.style.color = ok ? 'var(--gr)' : 'var(--am)';
-    if (led) led.style.setProperty('--c', ok ? 'var(--gr)' : 'var(--am)');
-    txt.textContent = ok ? T('cloudOk') : T('cloudOffline');
-  }
-  window.dismissNetOffer = function () {
-    var el = $('sxNetOffer');
-    if (el) el.setAttribute('hidden', '');
-  };
-  window.showNetOffer = function (kind) {
-    var el = $('sxNetOffer'); if (!el) return;
-    var isOff = kind === 'offline';
-    el.innerHTML =
-      '<div class="no-tx"><b>' + esc(T(isOff ? 'netOffT' : 'netBackT')) + '</b>' + esc(T(isOff ? 'netOffQ' : 'netBackQ')) + '</div>' +
-      '<div class="no-ac">' +
-        '<button type="button" class="btn btn-sm btn-pri" id="netOfferYes">' + esc(T('yesBtn')) + '</button>' +
-        '<button type="button" class="btn btn-sm" onclick="dismissNetOffer()">' + esc(T('noBtn')) + '</button>' +
-      '</div>';
-    el.removeAttribute('hidden');
-    $('netOfferYes').onclick = function () {
-      dismissNetOffer();
-      if (isOff) openModeSheet({ reason: 'nonet' });
-      else { setConnMode('online'); toastKey('backOnline'); }
-    };
-  };
-  window.__raykaOffer = {
-    offline: function () { showNetOffer('offline'); },
-    online: function () { showNetOffer('online'); }
-  };
-  window.addEventListener('offline', function () {
-    updateCloudStatusBar();
-    if (connMode === 'online') showNetOffer('offline');
-  });
+        pen
