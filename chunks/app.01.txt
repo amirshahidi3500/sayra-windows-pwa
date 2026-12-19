@@ -1,7 +1,3 @@
-on',
-      batCutoffAutoOff: 'Buoy "{name}" dropped to {v}V (<5.8V); protective power-off applied & critical alert started.',
-      detailLiveChip: 'Live (Last 24h)',
-      themeHeading: 'Dashboard Theme', btnAuto: 'Auto (Phone Clock)', btnDark: 'Dark Mode', btnLight: 'Light Mode',
       perfHeading: 'Power Optimization', perfNormal: 'Normal (Optimized)', perfLite: 'Power Saving (Lite)', perfNote: 'Power Saving disables all visual blurs & animations for maximum battery life.',
       langHeading: 'Dashboard Language', fxTitle: 'Sound & Haptics', fxSound: 'Button & alert tones', fxVibe: 'Touch vibration', saveBtn: 'Save',
       connHeading: 'Data Connection Mode (Online / Offline)', offlineShort: 'Offline', onlineServer: 'Online (Server)', connDesc: 'Online: cloud sync. Offline: direct buoy ESP32 Wi-Fi or connected to receiver phone hotspot.',
@@ -290,4 +286,32 @@ on',
       cmdSentOk: 'تم تنفيذ الأمر «{lbl}» وإرسال رسالة SMS للعوامة.',
       supWork: 'مقر العمل', supLeadElec: 'مشرف الفريق والكهرباء', supElec: 'مهندس الكهرباء', supMech: 'مهندس الميكانيك',
       supDev: 'تطوير الويب والتطبيق', supPhone: 'رقم التواصل',
-      routeBtn
+      routeBtn: 'توجيه', routeActiveBtn: 'المسار نشط (إلغاء)', routeLocWait: 'جارٍ تحديد موقعك وحساب المسار البري...',
+      routeNoGps: 'تعذّر الحصول على موقع GPS؛ فعّل إذن الموقع.',
+      routeActiveLbl: 'المسار إلى العوامة', routeLandLbl: 'بري', routeSeaLbl: 'بحري', routeRoadDirect: 'خط مباشر (بدون نت)', gmapsOpen: 'خرائط غوغل',
+      savedTriggerLbl: 'اختيار حساب محفوظ (قفل الهاتف)',
+      savedManualLbl: 'إدخال بريد آخر يدوياً',
+      batCurrLbl: 'التيار اللحظي:', batFlowLbl: 'حالة الشحن:', batHealthLbl: 'الصحة (الدورات):',
+      batFlowChg: 'قيد الشحن', batFlowDis: 'قيد التفريغ', batFlowIdle: 'ساكن',
+      batCyclesUnit: 'دورة', batCyclesUnset: 'غير مسجّل',
+      bsCycLbl: 'عدد دورات البطارية (الصحة)', bsCycNote: 'أدخل عدد دورات البطارية هنا ليظهر في بطاقة البطارية بالصفحة الرئيسية.',
+      espCertTitle: 'شهادة الأمان للاتصال المباشر بالعوامة (.crt)',
+      espCertDesc: 'نزّل ملف الشهادة العامة وثبّته ضمن المراجع الموثوقة في ويندوز إذا ظهر تحذير أمان على 192.168.4.1:',
+      espCertCrtBtn: 'ملف الشهادة (.crt)',
+      espCertSteps: 'افتح ملف .crt ← Install Certificate ← ضعه في Trusted Root Certification Authorities.'
+    }
+  };
+
+  function T(k, vars) {
+    var d = I18N[lang] || I18N.fa;
+    var s = (d[k] !== undefined ? d[k] : (I18N.fa[k] !== undefined ? I18N.fa[k] : k));
+    if (vars) Object.keys(vars).forEach(function (v) { s = s.replace(new RegExp('\\{' + v + '\\}', 'g'), String(vars[v])); });
+    return s;
+  }
+
+  var F = function (n, d) {
+    if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
+    var loc = lang === 'en' ? 'en-US' : lang === 'ar' ? 'ar' : 'fa-IR';
+    return Number(n).toLocaleString(loc, { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+  };
+  var esc = function (s) {
