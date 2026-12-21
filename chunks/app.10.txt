@@ -1,4 +1,84 @@
-return false;
+uteNoGps'), 'err'); window.renderPermissionsList(); },
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      }
+    } else if (kind === 'cam') {
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          var s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+          if (s && s.getTracks) s.getTracks().forEach(function (t) { t.stop(); });
+          toastKey('saved');
+        } catch (e) { toast(T('scanNoCam'), 'err'); }
+      }
+    } else if (kind === 'sms') {
+      if (window.RaykaNative && typeof window.RaykaNative.relayRequestPermissions === 'function') {
+        try { window.RaykaNative.relayRequestPermissions(); } catch (e) {}
+      }
+    }
+    setTimeout(function () { window.renderPermissionsList(); }, 450);
+  };
+
+  /* ---------------- Full-Screen Alert Overlay + Repeating OS Notifications + Supabase Alerts ---------------- */
+  var alertLoopTimer = null, lastAlertNotifSig = '';
+  function siren(on) {
+    if (sir) { clearInterval(sir); sir = null; }
+    if (on) { var k = 0, fn = function () { tone(k++ % 2 ? 660 : 920, 0.34, 0.09, true); }; fn(); sir = setInterval(fn, 440); }
+  }
+  function stopSirenLoop() {
+    siren(false);
+    if (alertLoopTimer) { clearInterval(alertLoopTimer); alertLoopTimer = null; }
+  }
+  function renderAlertOverlay() {
+    var criticalRows = alertRows.filter(function (a) {
+      var v = a.battery_voltage != null ? Number(a.battery_voltage) : null;
+      return a.kind === 'leak' || (a.kind === 'battery' && (v == null || (v > 0 && v < 5.8)));
+    });
+    var warnOnlyRows = alertRows.filter(function (a) {
+      var v = a.battery_voltage != null ? Number(a.battery_voltage) : null;
+      return a.kind === 'battery' && v != null && v >= 5.8 && v <= 6.0;
+    });
+    if (!criticalRows.length && warnOnlyRows.length) {
+      var w0 = warnOnlyRows[0], wb = buoys.find(function (x) { return x.id === w0.buoy_id; }) || curB();
+      var wSig = String(w0.id) + '@' + String(w0.updated_at || w0.created_at || w0.battery_voltage);
+      if (wSig !== lastAlertNotifSig) {
+        lastAlertNotifSig = wSig;
+        var wMsg = (wb ? bName(wb) : w0.buoy_id) + ' — ' + T('batWarnLow') + ' (' + F(w0.battery_voltage, 2) + ' V)';
+        toast(wMsg, 'err');
+        fireOsNotification(T('batAlertTitle'), wMsg, 'rayka-lowbat-' + w0.buoy_id);
+      }
+    }
+    if (!criticalRows.length) {
+      $('alo').classList.remove('s'); stopSirenLoop(); leakActive = false; $('bl').classList.remove('s');
+      return;
+    }
+    var hasLeak = criticalRows.some(function (a) { return a.kind === 'leak'; });
+    leakActive = hasLeak;
+    $('bl').classList.toggle('s', hasLeak);
+    $('alic').innerHTML = I('tri', 22);
+    var first = criticalRows[0];
+    var bu = buoys.find(function (x) { return x.id === first.buoy_id; }) || curB();
+    var titleTxt = T(hasLeak ? 'leakTitle' : 'batAlertTitle');
+    $('alt').textContent = titleTxt;
+    $('all').innerHTML = criticalRows.map(function (a) {
+      var bx = buoys.find(function (x) { return x.id === a.buoy_id; }) || curB();
+      var lk = a.kind === 'leak';
+      var v = a.battery_voltage != null ? Number(a.battery_voltage) : (bx && bx.vbat);
+      var tier = S.batAlertTier ? S.batAlertTier(v) : 'low';
+      var msg = lk ? T('leakMsg') : T(tier === 'cutoff' ? 'batWarnCutoff' : 'batAlertMsg');
+      var la = a.lat != null ? a.lat : (bx && bx.lat), lo = a.lon != null ? a.lon : (bx && bx.lon);
+      return '<div class="alc"><b style="color:var(--rd)">' + esc(msg) + '</b><br>' +
+        esc(T('buoyPrefix')) + ': <b>' + esc(bx ? bName(bx) : a.buoy_id) + '</b> <span class="ltr">(' + esc(a.buoy_id) + ')</span>' +
+        ((la != null && lo != null) ? '<br><a class="ltr" style="color:var(--bl)" href="https://maps.google.com/?q=' + la + ',' + lo + '" target="_blank">' + Number(la).toFixed(5) + ', ' + Number(lo).toFixed(5) + '</a>' : '') + '</div>' +
+        '<div class="alg"><div><small>' + esc(T('batTitle')) + '</small><b>' + (v != null ? F(v, 2) : '—') + ' V</b></div><div><small>' + esc(T('tempOutLbl')) + '</small><b>' + (a.temp_ext != null ? F(a.temp_ext, 1) : '—') + ' °C</b></div><div><small>' + esc(T('rhInLbl')) + '</small><b>' + (a.hum_int != null ? F(a.hum_int) : '—') + '%</b></div><div><small>GSM</small><b>' + (a.rssi != null ? a.rssi : '—') + ' dBm</b></div></div>';
+    }).join('');
+    $('alo').classList.add('s');
+    siren(true);
+    haptic([400, 150, 400]);
+    fireOsNotification(titleTxt, (bu ? bName(bu) : first.buoy_id) + ' — ' + titleTxt, 'rayka-alert');
+    if (!alertLoopTimer) {
+      alertLoopTimer = setInterval(function () {
+        var stillCrit = alertRows.some(function (a) {
+          if (isAlertRowAcked(a)) return false;
           var v = a.battery_voltage != null ? Number(a.battery_voltage) : null;
           return a.kind === 'leak' || (a.kind === 'battery' && (v == null || (v > 0 && v < 5.8)));
         });
@@ -457,11 +537,19 @@ return false;
     var d = new Date(), b = curB(), nxVal = '—';
     if (b && b.intervalSec) {
       var ivMs = Math.max(1000, b.intervalSec * 1000);
-      var baseMs = b.lastTelTs || Date.now();
-      var rem = ivMs - ((Date.now() - baseMs) % ivMs);
-      var h = Math.floor(rem / 3600000), m = Math.floor(rem % 3600000 / 60000), s = Math.floor(rem % 60000 / 1000);
-      var z = function (n) { return F(n).padStart(2, F(0)); };
-      nxVal = z(h) + ':' + z(m) + ':' + z(s);
+      var rem = null;
+      if (b.nextSendMs && b.nextSendMs > 1700000000000) {
+        var diff = b.nextSendMs - Date.now();
+        rem = diff > 0 ? diff : (ivMs - ((-diff) % ivMs));
+      } else {
+        var baseMs = b.lastSentMs || b.lastTelTs || 0;
+        if (baseMs > 0) rem = ivMs - ((Date.now() - baseMs) % ivMs);
+      }
+      if (rem !== null) {
+        var h = Math.floor(rem / 3600000), m = Math.floor(rem % 3600000 / 60000), s = Math.floor(rem % 60000 / 1000);
+        var z = function (n) { return F(n).padStart(2, F(0)); };
+        nxVal = z(h) + ':' + z(m) + ':' + z(s);
+      }
     }
     if ($('nx') && nxVal !== lastNxTxt) { lastNxTxt = nxVal; $('nx').textContent = nxVal; }
     var nowVal = d.toLocaleDateString(dateLocale()) + ' · ' + d.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });

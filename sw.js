@@ -1,4 +1,4 @@
-const MANIFEST_V = 'win1.e2fe8d49';
+const MANIFEST_V = 'win1.8d906a1d';
 const CACHE_NAME = 'sayra-win-pwa-v' + MANIFEST_V;
 const CHUNK_COUNTS = {
   libs: 21,

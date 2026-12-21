@@ -1,4 +1,61 @@
-s.lon.toFixed(4) + '°') : '—', data: rows.map(function (r) { return r.drift; }), lbl: 'Drift (m)', colHead: 'Drift (m)' },
+.order('created_at', { ascending: false }).limit(600);
+              if (!rh.error && Array.isArray(rh.data) && rh.data.length) rowsRaw = rh.data.slice().reverse();
+            }
+          } else {
+            var r1 = await S.sb.from('telemetry').select(cols).eq('buoy_id', b.id)
+              .or('and(device_ts.gte.' + fromIso + ',device_ts.lte.' + toIso + '),and(device_ts.is.null,created_at.gte.' + fromIso + ',created_at.lte.' + toIso + ')')
+              .order('device_ts', { ascending: true, nullsFirst: false }).range(0, PAGE - 1);
+            if (!r1.error && Array.isArray(r1.data)) {
+              rowsRaw = r1.data;
+              var p2 = 1;
+              while (r1.data.length === PAGE && p2 < 6 && rowsRaw.length === p2 * PAGE) {
+                var rn2 = await S.sb.from('telemetry').select(cols).eq('buoy_id', b.id)
+                  .or('and(device_ts.gte.' + fromIso + ',device_ts.lte.' + toIso + '),and(device_ts.is.null,created_at.gte.' + fromIso + ',created_at.lte.' + toIso + ')')
+                  .order('device_ts', { ascending: true, nullsFirst: false }).range(p2 * PAGE, (p2 + 1) * PAGE - 1);
+                if (!rn2.error && Array.isArray(rn2.data) && rn2.data.length) rowsRaw = rowsRaw.concat(rn2.data);
+                else break;
+                if (rn2.data.length < PAGE) break;
+                p2++;
+              }
+            }
+          }
+          if (rowsRaw && rowsRaw.length && S.cacheTelemetryBatchLocally) {
+            S.cacheTelemetryBatchLocally(rowsRaw, true);
+          }
+        } catch (e) { rowsRaw = null; }
+      }
+      var idbRows = S.getBuoyHistoryFromCache ? await S.getBuoyHistoryFromCache(b.id, fromIso, toIso) : [];
+      if ((!idbRows || !idbRows.length) && detailMode === 'live' && S.getBuoyHistoryFromCache) {
+        idbRows = await S.getBuoyHistoryFromCache(b.id, null, null);
+      }
+      if (!rowsRaw || !rowsRaw.length) {
+        rowsRaw = idbRows || [];
+      } else if (idbRows && idbRows.length) {
+        var seenTs = {};
+        rowsRaw.forEach(function (x) { seenTs[String(x.device_ts || x.created_at || '')] = true; });
+        idbRows.forEach(function (x) {
+          var k = String(x.device_ts || x.created_at || '');
+          if (k && !seenTs[k]) { seenTs[k] = true; rowsRaw.push(x); }
+        });
+        rowsRaw.sort(function (a, c) { return String(a.device_ts || a.created_at || '').localeCompare(String(c.device_ts || c.created_at || '')); });
+      }
+      var norm = normalizeDetailRows(rowsRaw || [], b);
+      seriesCache = { key: ck, buoyId: b.id, rows: norm, at: Date.now() };
+      renderDetailAll();
+    } finally {
+      detailFetchBusy = false;
+    }
+  }
+
+  function detailDefs(b, s, rows) {
+    s = s || {};
+    var socS = s.vbat != null ? S.estimateSocFromVoltage(s.vbat) : (b && b.soc);
+    return [
+      { id: 'bat', ic: 'bat', col: '#10b981', title: lang === 'en' ? 'Battery & Charge' : lang === 'ar' ? 'البطارية والشحن' : 'باتری و شارژ', val: s.vbat != null ? (F(s.vbat, 2) + ' V · ' + F(socS) + (lang === 'en' ? '%' : '٪')) : '—', data: rows.map(function (r) { return r.vbat; }), lbl: 'Voltage (V)', colHead: 'Battery Voltage (V)' },
+      { id: 'solar', ic: 'sun', col: '#f59e0b', title: lang === 'en' ? 'Solar Panel' : lang === 'ar' ? 'الألواح الشمسية' : 'پنل خورشیدی', val: T('dSoon'), soon: true },
+      { id: 'curr', ic: 'bolt', col: '#06b6d4', title: lang === 'en' ? 'Current Draw' : lang === 'ar' ? 'التيار المستهلك' : 'جریان مصرفی', val: s.curr != null ? (F(s.curr) + ' mA') : '—', data: rows.map(function (r) { return r.curr; }), lbl: 'mA', colHead: 'Current (mA)' },
+      { id: 'gsm', ic: 'sig', col: '#64748b', title: lang === 'en' ? 'GSM RSSI' : lang === 'ar' ? 'قوة إشارة GSM' : 'قدرت سیگنال GSM', val: s.rssi != null ? (s.rssi + ' dBm') : '—', data: rows.map(function (r) { return r.rssi; }), lbl: 'RSSI (dBm)', colHead: 'GSM RSSI (dBm)' },
+      { id: 'pos', ic: 'map', col: '#ef4444', title: lang === 'en' ? 'GPS Position & Drift' : lang === 'ar' ? 'موقع GPS والانحراف' : 'موقعیت و جابجایی GPS', val: (s.lat != null && s.lon != null) ? (s.lat.toFixed(4) + '°, ' + s.lon.toFixed(4) + '°') : '—', data: rows.map(function (r) { return r.drift; }), lbl: 'Drift (m)', colHead: 'Drift (m)' },
       { id: 'tin', ic: 'th', col: '#8b5cf6', title: lang === 'en' ? 'Inside Temperature' : lang === 'ar' ? 'الحرارة الداخلية' : 'دمای داخل', val: s.ti != null ? (F(s.ti, 1) + ' °C') : '—', data: rows.map(function (r) { return r.ti; }), lbl: '°C', colHead: 'Inside Temp (C)' },
       { id: 'hin', ic: 'wave', col: '#06b6d4', title: lang === 'en' ? 'Inside Humidity' : lang === 'ar' ? 'الرطوبة الداخلية' : 'رطوبت داخل', val: s.rh != null ? (F(s.rh) + (lang === 'en' ? '%' : '٪')) : '—', data: rows.map(function (r) { return r.rh; }), lbl: '%', colHead: 'Inside RH (%)' },
       { id: 'tout', ic: 'wave', col: '#f97316', title: lang === 'en' ? 'Outside Temp (Sea)' : lang === 'ar' ? 'الحرارة الخارجية (البحر)' : 'دمای بیرون (دریا)', val: s.to != null ? (F(s.to, 1) + ' °C') : '—', data: rows.map(function (r) { return r.to; }), lbl: '°C', colHead: 'Outside Temp (C)' },
@@ -472,55 +529,4 @@ s.lon.toFixed(4) + '°') : '—', data: rows.map(function (r) { return r.drift; 
     }
     var hasPin = S.SecurityService ? S.SecurityService.has(uid) : false;
     var openArea = function () {
-      if (area === 'buoy') bsUnlocked = true;
-      else if (area === 'guests') { guestsUnlocked = true; loadGuestSessions(false); }
-      else if (area === 'smsHistory') smsHistoryUnlocked = true;
-      else { smsSecretsUnlocked = true; loadRelayKey(); }
-      if ($(boxId)) $(boxId).classList.add('open');
-      closeMd('genMd');
-    };
-
-    if (!hasPin) {
-      $('genMdBox').innerHTML = '<div class="md-head"><h4>' + esc(T('pinCreateTitle')) + '</h4><button type="button" class="ib" style="width:32px;height:32px" onclick="closeMd(\'genMd\')">✕</button></div>' +
-        '<div class="f-stack"><p class="note-muted">' + esc(T('pinCreateSub')) + '</p>' +
-        '<div class="pw-wrap"><input class="inp ltr" id="secPinNew1" type="password" autocomplete="new-password" placeholder="••••"><button type="button" class="pw-eye" onclick="toggleEye(\'secPinNew1\',this)"></button></div>' +
-        '<div class="pw-wrap"><input class="inp ltr" id="secPinNew2" type="password" autocomplete="new-password" placeholder="••••"><button type="button" class="pw-eye" onclick="toggleEye(\'secPinNew2\',this)"></button></div>' +
-        '<button type="button" class="btn btn-pri" id="btnCreateSecPin">' + esc(T('saveBtn')) + '</button></div>';
-      [].forEach.call($('genMdBox').querySelectorAll('.pw-eye'), function (b) { b.innerHTML = I('eye', 17); });
-      $('btnCreateSecPin').onclick = async function () {
-        var p1 = ($('secPinNew1').value || '').trim(), p2 = ($('secPinNew2').value || '').trim();
-        if (p1.length < 4) { toast(lang === 'en' ? 'PIN must be at least 4 characters' : 'رمز امنیتی حداقل ۴ کاراکتر باشد', 'err'); return; }
-        if (p1 !== p2) { toast(lang === 'en' ? 'PIN entries do not match' : 'تکرار رمز مطابقت ندارد', 'err'); return; }
-        if (S.SecurityService) await S.SecurityService.setPassword(p1, uid);
-        toastKey('saved');
-        openArea();
-      };
-      $('genMd').classList.add('s');
-      setTimeout(function () { if ($('secPinNew1')) $('secPinNew1').focus(); }, 60);
-      return;
-    }
-
-    var submitUnlock = async function () {
-      var val = ($('secPinTry') && $('secPinTry').value) || '';
-      if (!val) return;
-      var res = S.SecurityService ? await S.SecurityService.verify(val, uid) : { ok: false };
-      if (res && res.ok) openArea();
-      else toast(lang === 'en' ? 'Incorrect Security PIN' : lang === 'ar' ? 'رمز الأمان غير صحيح' : 'رمز امنیتی اشتباه است', 'err');
-    };
-    $('genMdBox').innerHTML = '<div class="md-head"><h4>' + esc(T('lockTitle')) + '</h4><button type="button" class="ib" style="width:32px;height:32px" onclick="closeMd(\'genMd\')">✕</button></div>' +
-      '<div class="f-stack"><p class="note-muted">' + esc(T(subKey)) + '</p>' +
-      '<div class="pw-wrap"><input class="inp ltr" id="secPinTry" type="password" autocomplete="off" placeholder="••••" value=""><button type="button" class="pw-eye" onclick="toggleEye(\'secPinTry\',this)"></button></div>' +
-      '<button type="button" class="btn btn-pri" id="btnUnlockSec">' + esc(T('btnHostLogin')) + '</button>' +
-      '<button type="button" class="btn-link" id="btnForgotSecPin">' + esc(T('pinForgotBtn')) + '</button></div>';
-    [].forEach.call($('genMdBox').querySelectorAll('.pw-eye'), function (b) { b.innerHTML = I('eye', 17); });
-    $('btnUnlockSec').onclick = submitUnlock;
-    $('btnForgotSecPin').onclick = function () { closeMd('genMd'); window.openMailResetSecModal(); };
-    $('secPinTry').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); submitUnlock(); } };
-    $('genMd').classList.add('s');
-    setTimeout(function () { if ($('secPinTry')) $('secPinTry').focus(); }, 60);
-  };
-  window.lockSecArea = function (area) {
-    if (area === 'buoy') { bsUnlocked = false; if ($('bsProtected')) $('bsProtected').classList.remove('open'); }
-    else if (area === 'guests') { guestsUnlocked = false; if ($('guestsProtected')) $('guestsProtected').classList.remove('open'); }
-    else if (area === 'smsHistory') { smsHistoryUnlocked = false; if ($('smsHistoryProtected')) $('smsHistoryProtected').classList.remove('open'); }
-    else { smsSecretsUnlocked = false; if ($('smsS
+      if (area === 'buoy') bsUnlocked = t

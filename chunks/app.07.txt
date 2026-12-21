@@ -1,4 +1,55 @@
-ecretsProtected')) $('smsSecretsProtected').classList.remove('open'); }
+rue;
+      else if (area === 'guests') { guestsUnlocked = true; loadGuestSessions(false); }
+      else if (area === 'smsHistory') smsHistoryUnlocked = true;
+      else { smsSecretsUnlocked = true; loadRelayKey(); }
+      if ($(boxId)) $(boxId).classList.add('open');
+      closeMd('genMd');
+    };
+
+    if (!hasPin) {
+      $('genMdBox').innerHTML = '<div class="md-head"><h4>' + esc(T('pinCreateTitle')) + '</h4><button type="button" class="ib" style="width:32px;height:32px" onclick="closeMd(\'genMd\')">✕</button></div>' +
+        '<div class="f-stack"><p class="note-muted">' + esc(T('pinCreateSub')) + '</p>' +
+        '<div class="pw-wrap"><input class="inp ltr" id="secPinNew1" type="password" autocomplete="new-password" placeholder="••••"><button type="button" class="pw-eye" onclick="toggleEye(\'secPinNew1\',this)"></button></div>' +
+        '<div class="pw-wrap"><input class="inp ltr" id="secPinNew2" type="password" autocomplete="new-password" placeholder="••••"><button type="button" class="pw-eye" onclick="toggleEye(\'secPinNew2\',this)"></button></div>' +
+        '<button type="button" class="btn btn-pri" id="btnCreateSecPin">' + esc(T('saveBtn')) + '</button></div>';
+      [].forEach.call($('genMdBox').querySelectorAll('.pw-eye'), function (b) { b.innerHTML = I('eye', 17); });
+      $('btnCreateSecPin').onclick = async function () {
+        var p1 = ($('secPinNew1').value || '').trim(), p2 = ($('secPinNew2').value || '').trim();
+        if (p1.length < 4) { toast(lang === 'en' ? 'PIN must be at least 4 characters' : 'رمز امنیتی حداقل ۴ کاراکتر باشد', 'err'); return; }
+        if (p1 !== p2) { toast(lang === 'en' ? 'PIN entries do not match' : 'تکرار رمز مطابقت ندارد', 'err'); return; }
+        if (S.SecurityService) await S.SecurityService.setPassword(p1, uid);
+        toastKey('saved');
+        openArea();
+      };
+      $('genMd').classList.add('s');
+      setTimeout(function () { if ($('secPinNew1')) $('secPinNew1').focus(); }, 60);
+      return;
+    }
+
+    var submitUnlock = async function () {
+      var val = ($('secPinTry') && $('secPinTry').value) || '';
+      if (!val) return;
+      var res = S.SecurityService ? await S.SecurityService.verify(val, uid) : { ok: false };
+      if (res && res.ok) openArea();
+      else toast(lang === 'en' ? 'Incorrect Security PIN' : lang === 'ar' ? 'رمز الأمان غير صحيح' : 'رمز امنیتی اشتباه است', 'err');
+    };
+    $('genMdBox').innerHTML = '<div class="md-head"><h4>' + esc(T('lockTitle')) + '</h4><button type="button" class="ib" style="width:32px;height:32px" onclick="closeMd(\'genMd\')">✕</button></div>' +
+      '<div class="f-stack"><p class="note-muted">' + esc(T(subKey)) + '</p>' +
+      '<div class="pw-wrap"><input class="inp ltr" id="secPinTry" type="password" autocomplete="off" placeholder="••••" value=""><button type="button" class="pw-eye" onclick="toggleEye(\'secPinTry\',this)"></button></div>' +
+      '<button type="button" class="btn btn-pri" id="btnUnlockSec">' + esc(T('btnHostLogin')) + '</button>' +
+      '<button type="button" class="btn-link" id="btnForgotSecPin">' + esc(T('pinForgotBtn')) + '</button></div>';
+    [].forEach.call($('genMdBox').querySelectorAll('.pw-eye'), function (b) { b.innerHTML = I('eye', 17); });
+    $('btnUnlockSec').onclick = submitUnlock;
+    $('btnForgotSecPin').onclick = function () { closeMd('genMd'); window.openMailResetSecModal(); };
+    $('secPinTry').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); submitUnlock(); } };
+    $('genMd').classList.add('s');
+    setTimeout(function () { if ($('secPinTry')) $('secPinTry').focus(); }, 60);
+  };
+  window.lockSecArea = function (area) {
+    if (area === 'buoy') { bsUnlocked = false; if ($('bsProtected')) $('bsProtected').classList.remove('open'); }
+    else if (area === 'guests') { guestsUnlocked = false; if ($('guestsProtected')) $('guestsProtected').classList.remove('open'); }
+    else if (area === 'smsHistory') { smsHistoryUnlocked = false; if ($('smsHistoryProtected')) $('smsHistoryProtected').classList.remove('open'); }
+    else { smsSecretsUnlocked = false; if ($('smsSecretsProtected')) $('smsSecretsProtected').classList.remove('open'); }
   };
   window.unlockLoginProtected = window.unlockSecArea;
   window.lockLoginProtected = window.lockSecArea;
@@ -474,85 +525,4 @@ ecretsProtected')) $('smsSecretsProtected').classList.remove('open'); }
     }
     var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
     dispatchCommandSms(T('bsHeading'), sms, b, function () {
-      b.missionOn = nextOn; b.msStart = ms; b.msEnd = me; b.intervalSec = sec;
-      b.meta = Object.assign({}, b.meta || {}, { missionOn: nextOn, missionStart: msIso, missionEnd: meIso, intervalSeconds: sec });
-      saveBuoyMeta(b);
-      if (b.id === activeBuoyId) applyBuoy(b.id);
-    }, null, sec !== b.intervalSec ? 'interval' : 'mission', sec !== b.intervalSec ? { seconds: sec } : { on: nextOn, start: msIso, end: meIso }, parts);
-  };
-
-  /* ---------------- Received SMS / Telemetry Parser ---------------- */
-  function applyMetaPatchToTarget(target, mp, savePromises) {
-    if (!target || !mp || typeof mp !== 'object') return false;
-    var keys = Object.keys(mp);
-    if (!keys.length) return false;
-    var cleanMp = Object.assign({}, mp);
-    var wifiVal = typeof cleanMp.wifi === 'boolean' ? cleanMp.wifi : (typeof cleanMp.wifiOn === 'boolean' ? cleanMp.wifiOn : null);
-    if (wifiVal !== null) {
-      target.sw.swf = wifiVal;
-      cleanMp.wifi = wifiVal;
-      cleanMp.wifiOn = wifiVal;
-    }
-    if (typeof cleanMp.display === 'boolean') target.sw.sd = cleanMp.display;
-    if (typeof cleanMp.rs485 === 'boolean') target.sw.sr = cleanMp.rs485;
-    if (typeof cleanMp.robot === 'boolean') target.sw.sp = cleanMp.robot;
-    if (typeof cleanMp.powerOn === 'boolean' && typeof cleanMp.robot !== 'boolean') target.sw.sp = cleanMp.powerOn;
-    if (typeof cleanMp.missionOn === 'boolean') target.missionOn = cleanMp.missionOn;
-    if (cleanMp.missionStart) target.msStart = String(cleanMp.missionStart).slice(0, 16);
-    if (cleanMp.missionEnd) target.msEnd = String(cleanMp.missionEnd).slice(0, 16);
-    if (cleanMp.intervalSeconds) target.intervalSec = Number(cleanMp.intervalSeconds);
-    if (cleanMp.batCycles != null && isFinite(Number(cleanMp.batCycles))) target.batCycles = Number(cleanMp.batCycles);
-    if (Array.isArray(cleanMp.recipients) && cleanMp.recipients.length) {
-      target.recipients = cleanMp.recipients.slice();
-      target.mainIdx = typeof cleanMp.mainIdx === 'number' ? cleanMp.mainIdx : 0;
-    }
-    if (cleanMp.relayPhone) target.relay = cleanMp.relayPhone;
-    if (cleanMp.fan && typeof cleanMp.fan === 'object') {
-      target.fan = Object.assign({}, target.fan, cleanMp.fan);
-    }
-    target.meta = Object.assign({}, target.meta || {}, cleanMp, cleanMp.fan ? { fan: target.fan } : {});
-    target.day = calcMissionDay(target.msStart, target.msEnd);
-    var colP = cleanMp.relayPhone ? { relay_phone: cleanMp.relayPhone } : undefined;
-    var p = saveBuoyMeta(target, colP);
-    if (savePromises && p) savePromises.push(Promise.resolve(p).catch(function () {}));
-    return true;
-  }
-
-  function resolveOutboxAckMatches(seq, buoyId, onlyUnapplied) {
-    var s = String(seq || '').trim().toUpperCase();
-    var res = { matched: 0, appliedCount: 0, cmdPatch: {} };
-    if (!s) return res;
-    smsOutbox.forEach(function (o) {
-      var os = String(o.seq || '').trim().toUpperCase();
-      var oa = String(o.altSeq || '').trim().toUpperCase();
-      if ((os === s || oa === s) && (!o.buoyId || !buoyId || o.buoyId === buoyId)) {
-        res.matched++;
-        var needsApply = (!onlyUnapplied || o.status !== 'acked' || !o.appliedPatch);
-        if (needsApply) {
-          o.status = 'acked';
-          o.appliedPatch = true;
-          res.appliedCount++;
-          if (o.body && S.parseSetCommandPatch) {
-            var cp = S.parseSetCommandPatch(o.body);
-            if (cp && Object.keys(cp).length) {
-              res.cmdPatch = Object.assign(res.cmdPatch, cp, cp.fan ? { fan: Object.assign(res.cmdPatch.fan || {}, cp.fan) } : {});
-            }
-          }
-        }
-      }
-    });
-    return res;
-  }
-
-  function parseAndApplySayraSms(rawText, srcLabel, opts) {
-    opts = opts || {};
-    var normalized = String(rawText || '').replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '');
-    var lines = normalized.split(/\r?\n|(?=RA[IY]KA:)/i);
-    var count = 0, dup = 0, appliedDup = 0;
-    var savePromises = [], unmatchedAcks = [];
-    lines.forEach(function (ln) {
-      var mRay = ln.trim().match(/RA[IY]KA:[\s\S]*/i);
-      if (!mRay) return;
-      ln = mRay[0].trim();
-      var parsed = S.parseRaykaSms ? S.parseRaykaSms(ln, buoys) : null;
-      if (!parsed
+      b.mission

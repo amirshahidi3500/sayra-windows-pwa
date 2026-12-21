@@ -1,8 +1,95 @@
-) return;
+On = nextOn; b.msStart = ms; b.msEnd = me; b.intervalSec = sec;
+      b.meta = Object.assign({}, b.meta || {}, { missionOn: nextOn, missionStart: msIso, missionEnd: meIso, intervalSeconds: sec });
+      saveBuoyMeta(b);
+      if (b.id === activeBuoyId) applyBuoy(b.id);
+    }, null, sec !== b.intervalSec ? 'interval' : 'mission', sec !== b.intervalSec ? { seconds: sec } : { on: nextOn, start: msIso, end: meIso }, parts);
+  };
+
+  /* ---------------- Received SMS / Telemetry Parser ---------------- */
+  function applyMetaPatchToTarget(target, mp, savePromises) {
+    if (!target || !mp || typeof mp !== 'object') return false;
+    var keys = Object.keys(mp);
+    if (!keys.length) return false;
+    var cleanMp = Object.assign({}, mp);
+    var wifiVal = typeof cleanMp.wifi === 'boolean' ? cleanMp.wifi : (typeof cleanMp.wifiOn === 'boolean' ? cleanMp.wifiOn : null);
+    if (wifiVal !== null) {
+      target.sw.swf = wifiVal;
+      cleanMp.wifi = wifiVal;
+      cleanMp.wifiOn = wifiVal;
+    }
+    if (typeof cleanMp.display === 'boolean') target.sw.sd = cleanMp.display;
+    if (typeof cleanMp.rs485 === 'boolean') target.sw.sr = cleanMp.rs485;
+    if (typeof cleanMp.robot === 'boolean') target.sw.sp = cleanMp.robot;
+    if (typeof cleanMp.powerOn === 'boolean' && typeof cleanMp.robot !== 'boolean') target.sw.sp = cleanMp.powerOn;
+    if (typeof cleanMp.missionOn === 'boolean') target.missionOn = cleanMp.missionOn;
+    if (cleanMp.missionStart) target.msStart = String(cleanMp.missionStart).slice(0, 16);
+    if (cleanMp.missionEnd) target.msEnd = String(cleanMp.missionEnd).slice(0, 16);
+    if (cleanMp.intervalSeconds) target.intervalSec = Number(cleanMp.intervalSeconds);
+    if (cleanMp.batCycles != null && isFinite(Number(cleanMp.batCycles))) target.batCycles = Number(cleanMp.batCycles);
+    if (cleanMp.lastSentMs != null && isFinite(Number(cleanMp.lastSentMs)) && Number(cleanMp.lastSentMs) > 1700000000000) {
+      target.lastSentMs = Math.max(target.lastSentMs || 0, Number(cleanMp.lastSentMs));
+    }
+    if (cleanMp.nextSendMs != null && isFinite(Number(cleanMp.nextSendMs)) && Number(cleanMp.nextSendMs) > 1700000000000) {
+      target.nextSendMs = Number(cleanMp.nextSendMs);
+    }
+    if (Array.isArray(cleanMp.recipients) && cleanMp.recipients.length) {
+      target.recipients = cleanMp.recipients.slice();
+      target.mainIdx = typeof cleanMp.mainIdx === 'number' ? cleanMp.mainIdx : 0;
+    }
+    if (cleanMp.relayPhone) target.relay = cleanMp.relayPhone;
+    if (cleanMp.fan && typeof cleanMp.fan === 'object') {
+      target.fan = Object.assign({}, target.fan, cleanMp.fan);
+    }
+    target.meta = Object.assign({}, target.meta || {}, cleanMp, cleanMp.fan ? { fan: target.fan } : {});
+    target.day = calcMissionDay(target.msStart, target.msEnd);
+    var colP = cleanMp.relayPhone ? { relay_phone: cleanMp.relayPhone } : undefined;
+    var p = saveBuoyMeta(target, colP);
+    if (savePromises && p) savePromises.push(Promise.resolve(p).catch(function () {}));
+    return true;
+  }
+
+  function resolveOutboxAckMatches(seq, buoyId, onlyUnapplied) {
+    var s = String(seq || '').trim().toUpperCase();
+    var res = { matched: 0, appliedCount: 0, cmdPatch: {} };
+    if (!s) return res;
+    smsOutbox.forEach(function (o) {
+      var os = String(o.seq || '').trim().toUpperCase();
+      var oa = String(o.altSeq || '').trim().toUpperCase();
+      if ((os === s || oa === s) && (!o.buoyId || !buoyId || o.buoyId === buoyId)) {
+        res.matched++;
+        var needsApply = (!onlyUnapplied || o.status !== 'acked' || !o.appliedPatch);
+        if (needsApply) {
+          o.status = 'acked';
+          o.appliedPatch = true;
+          res.appliedCount++;
+          if (o.body && S.parseSetCommandPatch) {
+            var cp = S.parseSetCommandPatch(o.body);
+            if (cp && Object.keys(cp).length) {
+              res.cmdPatch = Object.assign(res.cmdPatch, cp, cp.fan ? { fan: Object.assign(res.cmdPatch.fan || {}, cp.fan) } : {});
+            }
+          }
+        }
+      }
+    });
+    return res;
+  }
+
+  function parseAndApplySayraSms(rawText, srcLabel, opts) {
+    opts = opts || {};
+    var normalized = String(rawText || '').replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+    var lines = normalized.split(/\r?\n|(?=RA[IY]KA:)/i);
+    var count = 0, dup = 0, appliedDup = 0;
+    var savePromises = [], unmatchedAcks = [];
+    lines.forEach(function (ln) {
+      var mRay = ln.trim().match(/RA[IY]KA:[\s\S]*/i);
+      if (!mRay) return;
+      ln = mRay[0].trim();
+      var parsed = S.parseRaykaSms ? S.parseRaykaSms(ln, buoys) : null;
+      if (!parsed) return;
       var target = buoys.find(function (b) { return b.id === parsed.buoyId; });
       var dupEntry = smsInbox.find(function (m) {
         if (m.body === ln) return true;
-        if (parsed.telemetry && m.buoyId && m.tsMs && m.buoyId === parsed.buoyId && m.tsMs === parsed.tsMs) return true;
+        if (parsed.telemetry && !parsed.sts && !parsed.alert && !parsed.ack && m.buoyId && m.tsMs && m.buoyId === parsed.buoyId && m.tsMs === parsed.tsMs && !/(?:^|[,;\s])(STS=1|ALERT=|ACK=|NACK=)/i.test(String(m.body || ''))) return true;
         return false;
       });
       if (dupEntry) {
@@ -482,36 +569,4 @@
     setTimeout(function () { $('sxms').classList.remove('show'); }, 350);
   };
   function renderModeSheet() {
-    var nearT = lang === 'en' ? 'Near Buoy' : lang === 'ar' ? 'قريب من العوامة' : 'نزدیک بویه';
-    var nearSubT = lang === 'en' ? 'Direct Buoy Wi-Fi (192.168.4.1)' : lang === 'ar' ? 'واي فاي مباشر للعوامة ESP32' : 'وای‌فای مستقیم بویه (ESP32)';
-    var farProxyT = lang === 'en' ? 'Connect to Receiver Hotspot' : lang === 'ar' ? 'الاتصال بنقطة اتصال الهاتف المستلم' : 'متصل به گوشی گیرنده پیامک';
-    var farProxySubT = lang === 'en' ? 'Phone Hotspot Local Server (NO SIM on PC)' : lang === 'ar' ? 'عبر هات‌سبوت الهاتف المستلم للرسائل' : 'از طریق هات‌اسپات گوشی گیرنده (بدون نیاز به سیم‌کارت)';
-    var subDesc = msReason === 'nonet' ? T('sheetNoNet') : T('connDesc');
-    var h = '<div class="gr"></div><h4 style="font-weight:800;margin-bottom:4px">' + esc(T('offlineShort')) + '</h4><p class="note-muted" style="margin-bottom:12px">' + esc(subDesc) + '</p>';
-    if (msView === 'pick') {
-      h += '<div class="sh-grid">' +
-        '<button type="button" class="sh-cd" id="msNearBtn"><div class="sh-an near"><i class="bu">' + I('life', 24) + '</i><i class="wv">' + I('wave', 18) + '</i><i class="wv w2">' + I('wave', 18) + '</i><i class="wv w3">' + I('wave', 18) + '</i><i class="ph">' + I('wifi', 22) + '</i></div><b>' + esc(nearT) + '</b><small>' + esc(nearSubT) + '</small></button>' +
-        '<button type="button" class="sh-cd" id="msFarProxyBtn"><div class="sh-an fp"><i class="p1">' + I('phone', 22) + '</i><i class="wv">' + I('wave', 18) + '</i><i class="wv w2">' + I('wave', 18) + '</i><i class="wv w3">' + I('wave', 18) + '</i><i class="p2">' + I('chip', 22) + '</i></div><b>' + esc(farProxyT) + '</b><small>' + esc(farProxySubT) + '</small></button>' +
-      '</div>';
-    } else if (msView === 'hostlink') {
-      h += '<div class="sh-st"><b>' + esc(farProxyT) + '</b><p class="note-muted" style="margin:6px 0 8px">' + esc(lang === 'en' ? 'Connect this PC/laptop to the receiver phone Wi-Fi Hotspot, then enter the local server URL displayed on that phone:' : lang === 'ar' ? 'صل الحاسوب بنقطة اتصال الهاتف المستلم وأدخل الرابط المحلي:' : 'ابتدا لپ‌تاپ را به هات‌اسپات گوشی گیرنده پیامک وصل کنید و آدرس محلی نمایش‌داده‌شده در گوشی را وارد کنید:') + '</p>' +
-        '<input class="inp inp-sm ltr" id="msProxyUrl" value="' + esc(localServerUrl) + '" placeholder="http://192.168.43.1:8080">' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
-          '<button type="button" class="btn btn-sm btn-ok" id="msProxyConnBtn">' + esc(T('stConnected') + ' · Hotspot') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msOpenProxyTabBtn">' + esc(lang === 'en' ? 'Open Receiver Link' : 'باز کردن لینک گیرنده') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msBackBtn">' + esc(T('backBtn')) + '</button>' +
-        '</div></div>';
-    } else {
-      var espC = (window.SayraEspBackend && window.SayraEspBackend.esp && window.SayraEspBackend.esp.savedCred) ? window.SayraEspBackend.esp.savedCred() : { u: 'SAYRA', p: 'SAYRA-1405' };
-      h += '<div class="sh-st"><b>' + esc(T('llWifiJoin')) + '</b><br>SSID: <code class="ltr">SAYRA-Buoy</code> &nbsp; ' + esc(T('wifiPass')) + ' <code class="ltr">SAYRA-1405</code>' +
-        '<p class="note-muted" id="msEspProbeStatus" style="margin:6px 0 8px">' + esc(lang === 'en' ? 'Checking https://192.168.4.1…' : 'در حال بررسی اتصال و گواهی به 192.168.4.1…') + '</p>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">' +
-          '<input class="inp inp-sm ltr" id="webEspCredU" value="' + esc(espC.u) + '" placeholder="SAYRA" style="flex:1;min-width:110px">' +
-          '<input class="inp inp-sm ltr" id="webEspCredP" type="password" value="' + esc(espC.p) + '" placeholder="SAYRA-1405" style="flex:1;min-width:120px">' +
-        '</div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
-          '<button type="button" class="btn btn-sm btn-ok" id="msEspBtn">' + esc(lang === 'en' ? 'Connect & Sign In' : 'اتصال و ورود به بویه') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msEspProbeBtn">' + esc(lang === 'en' ? 'Recheck' : 'بررسی مجدد') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msEspOpenBtn">' + esc(lang === 'en' ? 'Test HTTPS Status' : 'تست HTTPS در تب جدید') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msCopyPass">' + esc(T('copyBtn')) + '</button>' +
- 
+    var nearT = lang === 'en' ? 'Near Buoy' : lang === 'ar' ? 'قريب من العوامة' :
