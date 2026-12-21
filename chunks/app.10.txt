@@ -1,320 +1,512 @@
-tion () { openModal('verifyModal', nb.id); }, 250);
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  };
-  window.saveDemoEdit = function (id) {
-    var b = buoys.find(function (x) { return x.id === id; }); if (!b) return;
-    var nn = $('ebN').value.trim(); if (nn) b.name = nn;
-    var newRel = S.cleanPhone($('ebR').value.trim());
-    closeMd('genMd');
-    saveBuoyMeta(b, { name: b.name });
-    if (newRel && newRel !== b.relay) {
-      var list = (b.recipients || []).slice();
-      var oi = list.indexOf(b.relay);
-      if (oi >= 0) list[oi] = newRel; else list.push(newRel);
-      var csv = [newRel].concat(list.filter(function (x) { return x !== newRel; })).join(';');
-      dispatchCommandSms(lang === 'en' ? 'Primary Relay' : 'تغییر شماره واسط', 'RAYKA:SET,ID=' + b.id + ',RELAYS=' + csv, b, function () {
-        b.recipients = list; b.mainIdx = list.indexOf(newRel); b.relay = newRel;
-        b.meta = Object.assign({}, b.meta || {}, { recipients: list, mainIdx: b.mainIdx, relayPhone: newRel });
-        saveBuoyMeta(b, { relay_phone: newRel });
-        renderFleet(); applyBuoy(activeBuoyId);
-      }, null, 'relays', { recipients: list, main_idx: list.indexOf(newRel) }, ['RELAYS=' + csv]);
-    } else {
-      renderFleet(); applyBuoy(activeBuoyId); toastKey('saved');
-    }
-  };
-  window.closeMd = function (id) { $(id).classList.remove('s'); };
-
-  /* ---------------- Mode Sheet & Share Wizard ---------------- */
-  var msView = 'pick', msReason = '', msEspProbeTimer = null;
-  function clearMsEspProbe() { if (msEspProbeTimer) { clearInterval(msEspProbeTimer); msEspProbeTimer = null; } }
-  async function probeWebEspOnce() {
-    var stEl = $('msEspProbeStatus');
-    if (!stEl) return;
-    if (!window.SayraEspBackend || !window.SayraEspBackend.esp) return;
-    window.SayraEspBackend.esp.setBaseUrl(getEspBaseUrl());
-    var r = await window.SayraEspBackend.esp.probeStatus();
-    if (!$('msEspProbeStatus')) return;
-    if (r && r.ok && r.data) {
-      var httpsOn = r.data.https === true;
-      stEl.style.color = httpsOn ? 'var(--gr)' : 'var(--am)';
-      stEl.innerHTML = httpsOn
-        ? esc((lang === 'en' ? 'Connected to buoy ✓ (' : 'متصل به بویه ✓ (') + (r.data.id || 'SAYRA-Buoy') + ' · HTTPS:443 ✓)')
-        : esc(lang === 'en' ? 'Buoy reachable, HTTPS:443 disabled on firmware (httpsErr=' + (r.data.httpsErr || '?') + ')' : 'بویه وصل است اما HTTPS:443 روی بویه فعال نیست (httpsErr=' + (r.data.httpsErr || '?') + ')');
-    } else {
-      stEl.style.color = 'var(--am)';
-      stEl.innerHTML = esc(lang === 'en'
-        ? 'Waiting for https://192.168.4.1… Join "SAYRA-Buoy" Wi-Fi, trust the Root CA below, and allow Local Network Access in Chrome/Edge.'
-        : 'در انتظار اتصال به https://192.168.4.1… ابتدا به وای‌فای «SAYRA-Buoy» وصل شوید، گواهی CA زیر را در Trusted Root ویندوز نصب کنید، و اگر مرورگر اجازه دسترسی شبکه محلی (Local Network) خواست تایید کنید.');
+return false;
+          var v = a.battery_voltage != null ? Number(a.battery_voltage) : null;
+          return a.kind === 'leak' || (a.kind === 'battery' && (v == null || (v > 0 && v < 5.8)));
+        });
+        if (!stillCrit) {
+          clearInterval(alertLoopTimer); alertLoopTimer = null; return;
+        }
+        haptic([400, 150, 400]);
+        fireOsNotification(titleTxt, (bu ? bName(bu) : first.buoy_id) + ' — ' + titleTxt, 'rayka-alert');
+      }, 20000);
     }
   }
-  window.openModeSheet = function (opts) {
-    clearMsEspProbe();
-    msView = 'pick'; msReason = (opts && opts.reason) || ''; renderModeSheet();
-    $('sxms').classList.add('show');
-    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sxms').classList.add('open'); }); });
+  async function fetchAlerts() {
+    if (role !== 'host' || !S.sb || !S.ready || navigator.onLine === false || (window.__RAYKA_LOCAL)) return;
+    try {
+      var res = await S.sb.from('buoy_alerts').select('*').is('acked_at', null).order('created_at', { ascending: false });
+      if (res.error) return;
+      alertRows = (res.data || []).filter(function (a) { return !isAlertRowAcked(a); });
+      renderAlertOverlay();
+    } catch (e) {}
+  }
+  function startAlertWatch() {
+    clearInterval(alertPollTimer); alertPollTimer = null;
+    if (role !== 'host' || !S.sb || !S.ready || (window.__RAYKA_LOCAL)) return;
+    fetchAlerts();
+    alertPollTimer = setInterval(fetchAlerts, 5000);
+  }
+  window.showAlert = function (kind, snap) {
+    var b = curB(), bid = (snap && snap.buoy_id) || (b && b.id) || '—';
+    var tsIso = (snap && snap.device_ts) || new Date().toISOString();
+    var tsMs = Date.parse(tsIso) || Date.now();
+    var normKind = kind === 'leak' ? 'leak' : 'battery';
+    if (isAlertKeyAcked(bid, normKind, tsMs)) return;
+    var rec = {
+      id: 'local-' + kind + '-' + bid,
+      buoy_id: bid,
+      kind: normKind,
+      device_ts: tsIso,
+      ts_ms: tsMs,
+      lat: (snap && snap.lat != null) ? snap.lat : (b && b.lat),
+      lon: (snap && snap.lon != null) ? snap.lon : (b && b.lon),
+      battery_voltage: (snap && snap.battery_voltage != null) ? snap.battery_voltage : (b && b.vbat),
+      temp_ext: (snap && snap.temp_ext != null) ? snap.temp_ext : (b && b.to),
+      hum_int: (snap && snap.hum_int != null) ? snap.hum_int : (b && b.rh),
+      rssi: (snap && snap.rssi != null) ? snap.rssi : (b && b.rssi)
+    };
+    if (!alertRows.some(function (x) { return x.id === rec.id; })) alertRows.unshift(rec);
+    renderAlertOverlay();
   };
-  window.closeModeSheet = function () {
-    clearMsEspProbe();
-    $('sxms').classList.remove('open');
-    setTimeout(function () { $('sxms').classList.remove('show'); }, 350);
-  };
-  function renderModeSheet() {
-    var nearT = lang === 'en' ? 'Near Buoy' : lang === 'ar' ? 'قريب من العوامة' : 'نزدیک بویه';
-    var nearSubT = lang === 'en' ? 'Direct Buoy Wi-Fi (192.168.4.1)' : lang === 'ar' ? 'واي فاي مباشر للعوامة ESP32' : 'وای‌فای مستقیم بویه (ESP32)';
-    var farProxyT = lang === 'en' ? 'Connect to Receiver Hotspot' : lang === 'ar' ? 'الاتصال بنقطة اتصال الهاتف المستلم' : 'متصل به گوشی گیرنده پیامک';
-    var farProxySubT = lang === 'en' ? 'Phone Hotspot Local Server (NO SIM on PC)' : lang === 'ar' ? 'عبر هات‌سبوت الهاتف المستلم للرسائل' : 'از طریق هات‌اسپات گوشی گیرنده (بدون نیاز به سیم‌کارت)';
-    var subDesc = msReason === 'nonet' ? T('sheetNoNet') : T('connDesc');
-    var h = '<div class="gr"></div><h4 style="font-weight:800;margin-bottom:4px">' + esc(T('offlineShort')) + '</h4><p class="note-muted" style="margin-bottom:12px">' + esc(subDesc) + '</p>';
-    if (msView === 'pick') {
-      h += '<div class="sh-grid">' +
-        '<button type="button" class="sh-cd" id="msNearBtn"><div class="sh-an near"><i class="bu">' + I('life', 24) + '</i><i class="wv">' + I('wave', 18) + '</i><i class="wv w2">' + I('wave', 18) + '</i><i class="wv w3">' + I('wave', 18) + '</i><i class="ph">' + I('wifi', 22) + '</i></div><b>' + esc(nearT) + '</b><small>' + esc(nearSubT) + '</small></button>' +
-        '<button type="button" class="sh-cd" id="msFarProxyBtn"><div class="sh-an fp"><i class="p1">' + I('phone', 22) + '</i><i class="wv">' + I('wave', 18) + '</i><i class="wv w2">' + I('wave', 18) + '</i><i class="wv w3">' + I('wave', 18) + '</i><i class="p2">' + I('chip', 22) + '</i></div><b>' + esc(farProxyT) + '</b><small>' + esc(farProxySubT) + '</small></button>' +
-      '</div>';
-    } else if (msView === 'hostlink') {
-      h += '<div class="sh-st"><b>' + esc(farProxyT) + '</b><p class="note-muted" style="margin:6px 0 8px">' + esc(lang === 'en' ? 'Connect this PC/laptop to the receiver phone Wi-Fi Hotspot, then enter the local server URL displayed on that phone:' : lang === 'ar' ? 'صل الحاسوب بنقطة اتصال الهاتف المستلم وأدخل الرابط المحلي:' : 'ابتدا لپ‌تاپ را به هات‌اسپات گوشی گیرنده پیامک وصل کنید و آدرس محلی نمایش‌داده‌شده در گوشی را وارد کنید:') + '</p>' +
-        '<input class="inp inp-sm ltr" id="msProxyUrl" value="' + esc(localServerUrl) + '" placeholder="http://192.168.43.1:8080">' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
-          '<button type="button" class="btn btn-sm btn-ok" id="msProxyConnBtn">' + esc(T('stConnected') + ' · Hotspot') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msOpenProxyTabBtn">' + esc(lang === 'en' ? 'Open Receiver Link' : 'باز کردن لینک گیرنده') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msBackBtn">' + esc(T('backBtn')) + '</button>' +
-        '</div></div>';
-    } else {
-      var espC = (window.SayraEspBackend && window.SayraEspBackend.esp && window.SayraEspBackend.esp.savedCred) ? window.SayraEspBackend.esp.savedCred() : { u: 'SAYRA', p: 'SAYRA-1405' };
-      h += '<div class="sh-st"><b>' + esc(T('llWifiJoin')) + '</b><br>SSID: <code class="ltr">SAYRA-Buoy</code> &nbsp; ' + esc(T('wifiPass')) + ' <code class="ltr">SAYRA-1405</code>' +
-        '<p class="note-muted" id="msEspProbeStatus" style="margin:6px 0 8px">' + esc(lang === 'en' ? 'Checking https://192.168.4.1…' : 'در حال بررسی اتصال و گواهی به 192.168.4.1…') + '</p>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">' +
-          '<input class="inp inp-sm ltr" id="webEspCredU" value="' + esc(espC.u) + '" placeholder="SAYRA" style="flex:1;min-width:110px">' +
-          '<input class="inp inp-sm ltr" id="webEspCredP" type="password" value="' + esc(espC.p) + '" placeholder="SAYRA-1405" style="flex:1;min-width:120px">' +
-        '</div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
-          '<button type="button" class="btn btn-sm btn-ok" id="msEspBtn">' + esc(lang === 'en' ? 'Connect & Sign In' : 'اتصال و ورود به بویه') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msEspProbeBtn">' + esc(lang === 'en' ? 'Recheck' : 'بررسی مجدد') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msEspOpenBtn">' + esc(lang === 'en' ? 'Test HTTPS Status' : 'تست HTTPS در تب جدید') + '</button>' +
-          '<button type="button" class="btn btn-sm" id="msCopyPass">' + esc(T('copyBtn')) + '</button>' +
-        '</div></div>' +
-        '<div class="sh-st" id="msCertBox" style="margin-top:10px">' +
-          '<b>' + esc(T('espCertTitle')) + '</b>' +
-          '<p class="note-muted" style="margin:6px 0 8px">' + esc(T('espCertDesc')) + '</p>' +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
-            '<a class="btn btn-sm btn-pri" id="msCertCrt" href="./cert/sayra-ca.crt" download="sayra-ca.crt" target="_blank">' + esc(T('espCertCrtBtn')) + '</a>' +
-          '</div>' +
-          '<p class="note-muted" style="margin:8px 0 0;line-height:1.8">' + esc(T('espCertSteps')) + '</p>' +
-        '</div>' +
-        '<div style="margin-top:10px"><button type="button" class="btn btn-sm" id="msBackBtn">' + esc(T('backBtn')) + '</button></div>';
+  $('ack').onclick = async function () {
+    markAlertsAcked(alertRows);
+    alertRows = [];
+    renderAlertOverlay();
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+      navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (reg && reg.getNotifications) reg.getNotifications({ tag: 'rayka-alert' }).then(function (ns) { ns.forEach(function (n) { n.close(); }); });
+      }).catch(function () {});
     }
-    h += '<div style="display:flex;justify-content:space-between;margin-top:14px">' +
-      (connMode !== 'online' ? '<button type="button" class="btn btn-sm btn-pri" id="msOnBtn">' + esc(T('onlineServer')) + '</button>' : '<span></span>') +
-      '<button type="button" class="btn btn-sm" onclick="closeModeSheet()">' + esc(T('closeBtn')) + '</button></div>';
-    $('sxmsPn').innerHTML = h;
-    clearMsEspProbe();
-    if ($('msNearBtn')) $('msNearBtn').onclick = function () { msView = 'wifi'; renderModeSheet(); };
-    if ($('msFarProxyBtn')) $('msFarProxyBtn').onclick = function () { msView = 'hostlink'; renderModeSheet(); };
-    if ($('msProxyConnBtn')) $('msProxyConnBtn').onclick = function () {
-      var u = ($('msProxyUrl') && $('msProxyUrl').value || '').trim();
-      if (u) {
-        localServerUrl = u;
-        try { localStorage.setItem('rayka_local_server_url', u); } catch (e) {}
+    try {
+      if (connMode === 'online' && S.sb && S.ready && navigator.onLine !== false && !(window.__RAYKA_LOCAL)) {
+        await Promise.race([S.sb.rpc('ack_all_buoy_alerts'), new Promise(function (r) { setTimeout(r, 4000); })]);
+      } else if (connMode === 'esp' && window.SayraEspBackend && window.SayraEspBackend.client) {
+        await window.SayraEspBackend.client.rpc('ack_all_buoy_alerts');
+      } else if (S.markOfflineAck) {
+        S.markOfflineAck();
       }
-      setConnMode('sms', 'proxy');
-      closeModeSheet();
-      pollLocalNetwork();
-      toastKey('saved');
+    } catch (e) {}
+  };
+
+  /* ---------------- Wire Icons, Events, Gentle Ocean Wave & Perf Observer ---------------- */
+  function mountIcons() {
+    var map = {
+      authLogo: ['an', 28], icRoleHost: ['shield', 22], icRoleGuest: ['user', 22], icScanQr: ['qr', 18],
+      mb: ['menu'], lo: ['out'], dx: ['x'], hdrLogo: ['an', 24], bli: ['tri'], imp: ['map'],
+      fs: ['exp'], hloc: ['map', 16], cp: ['cop', 16], hms: ['hg'], hti: ['th'], hto: ['wave'],
+      ipw: ['pw'], ipl: ['plug'], idp: ['led5mm'], iwf: ['wifi'], itm: ['bolt'], itmSendIc: ['send', 14],
+      icFleetH: ['lay'], icDetMis: ['hg'], icDetPw: ['bat'], icDetLoc: ['map'], icDetCopy: ['cop', 15],
+      icSysH: ['gear'], icShareBtn: ['share', 17], icBsH: ['life'], icAncEnt: ['an'], icAncChev: ['chvL'],
+      icLockBig: ['lock', 24], icLockGuests: ['lock', 22], icLockSms: ['lock', 22], icLockSmsHist: ['lock', 22],
+      icAncPage: ['an'], icAncOrb: ['an', 40], icSmsH: ['sms'], icSupH: ['head'],
+      mdIc: ['info', 24], oc: ['wave'], icSmsFab: ['sms', 17]
     };
-    if ($('msOpenProxyTabBtn')) $('msOpenProxyTabBtn').onclick = function () {
-      var u = ($('msProxyUrl') && $('msProxyUrl').value || '').trim() || localServerUrl;
-      if (u) { try { window.open(u, '_blank'); } catch (e) { location.href = u; } }
-    };
-    if (msView === 'wifi') {
-      probeWebEspOnce();
-      msEspProbeTimer = setInterval(function () {
-        if (!$('sxms').classList.contains('open') || msView !== 'wifi') { clearMsEspProbe(); return; }
-        probeWebEspOnce();
-      }, 1500);
+    Object.keys(map).forEach(function (k) { if ($(k)) $(k).innerHTML = I(map[k][0], map[k][1]); });
+    [].forEach.call(document.querySelectorAll('.pw-eye'), function (b) { b.innerHTML = I('eye', 17); });
+    $('ctt').innerHTML = I('sl') + ' <span>' + esc(T('controlTitle')) + '</span>';
+    $('dt').innerHTML = I('cmp') + ' <span>' + esc(T('menuTitle')) + '</span>';
+    $('bgsm').innerHTML = '<span class="bars"><i></i><i></i><i></i><i></i></span><span class="lb">GSM</span><span class="val"></span><i class="led"></i>';
+    $('bgps').innerHTML = I('gps') + '<span class="lb">GPS</span><span class="val"></span><i class="led"></i>';
+    $('bcore').innerHTML = I('chip') + '<span class="lb">Core</span><span class="val"></span><i class="led"></i>';
+
+    $('navRecent').innerHTML = I('chart') + '<span>' + esc(T('navRecent')) + '</span>';
+    $('navFleetParent').innerHTML = I('lay') + '<span>' + esc(T('navFleetParent')) + '</span><span class="ch">' + I('chv') + '</span>';
+    $('navFleet').innerHTML = I('list') + '<span>' + esc(T('navFleet')) + '</span>';
+    $('navDetail').innerHTML = I('info') + '<span>' + esc(T('navDetail')) + '</span>';
+    $('navSettingsParent').innerHTML = I('gear') + '<span>' + esc(T('navSettingsParent')) + '</span><span class="ch">' + I('chv') + '</span>';
+    $('navSys').innerHTML = I('sl') + '<span>' + esc(T('navSys')) + '</span>';
+    $('navBuoySet').innerHTML = I('life') + '<span>' + esc(T('navBuoySet')) + '</span>';
+    $('navRelay').innerHTML = I('sms') + '<span>' + esc(T('navRelay')) + '</span>';
+    $('navSupport').innerHTML = I('head') + '<span>' + esc(T('navSupport')) + '</span>';
+  }
+
+  $('authThemeBtn').onclick = function () { setTheme(theme === 'dark' ? 'light' : 'dark'); };
+  $('thm').onclick = function () { setTheme(theme === 'dark' ? 'light' : 'dark'); };
+  $('snd').onclick = toggleSound;
+  $('mb').onclick = function () { dr(true); };
+  $('dx').onclick = $('sc').onclick = function () { dr(false); };
+  $('dr').onclick = function (e) {
+    var b = e.target.closest('.nl'); if (!b) return;
+    if (b.dataset.sub) { b.classList.toggle('o'); $(b.dataset.sub).classList.toggle('o'); tone(520, 0.1); }
+    else if (b.dataset.sec) showSection(b.dataset.sec);
+  };
+  $('qb').onclick = function (e) { e.stopPropagation(); $('mn2').classList.toggle('s'); };
+  document.addEventListener('click', function () {
+    $('mn2').classList.remove('s');
+    [].forEach.call(document.querySelectorAll('.bc-menu'), function (m) { m.classList.remove('s'); });
+  });
+  var mvOrigParent = null, mvOrigNext = null;
+  function toggleMapFs(forceState) {
+    var m = $('mv'); if (!m) return;
+    var next = typeof forceState === 'boolean' ? forceState : !m.classList.contains('fs');
+    if (next && m.parentNode !== document.body) {
+      mvOrigParent = m.parentNode;
+      mvOrigNext = m.nextSibling;
+      document.body.appendChild(m);
+    } else if (!next && mvOrigParent && m.parentNode === document.body) {
+      mvOrigParent.insertBefore(m, mvOrigNext || null);
     }
-    if ($('msEspProbeBtn')) $('msEspProbeBtn').onclick = probeWebEspOnce;
-    if ($('msEspBtn')) $('msEspBtn').onclick = async function () {
-      var u = ($('webEspCredU') && $('webEspCredU').value || 'SAYRA').trim();
-      var p = ($('webEspCredP') && $('webEspCredP').value || 'SAYRA-1405');
-      var stEl = $('msEspProbeStatus');
-      if (window.SayraEspBackend && window.SayraEspBackend.esp) {
-        this.disabled = true;
-        window.SayraEspBackend.esp.setBaseUrl(getEspBaseUrl());
-        window.SayraEspBackend.reset();
-        var res = await window.SayraEspBackend.esp.ensureAuth(u, p);
-        this.disabled = false;
-        if (!res || !res.ok) {
-          if (stEl) {
-            stEl.style.color = 'var(--rd)';
-            stEl.textContent = (res && res.status === 401)
-              ? (lang === 'en' ? 'Invalid buoy username or password' : 'نام کاربری یا رمز وای‌فای بویه اشتباه است')
-              : (lang === 'en' ? 'Cannot reach https://192.168.4.1 — check SAYRA-Buoy Wi-Fi, Windows Root CA, and Chrome Local Network permission.' : 'اتصال HTTPS به 192.168.4.1 برقرار نشد — وای‌فای SAYRA-Buoy، نصب گواهی CA در Trusted Root و دسترسی شبکه محلی مرورگر را بررسی کنید.');
-          }
+    m.classList.toggle('fs', next);
+    document.body.classList.toggle('map-fs', next);
+    if ($('fs')) $('fs').innerHTML = I(next ? 'x' : 'exp');
+    if (liveMap) {
+      setTimeout(function () { liveMap.invalidateSize(true); }, 40);
+      setTimeout(function () { liveMap.invalidateSize(true); }, 220);
+    }
+  }
+  $('fs').onclick = function () { toggleMapFs(); };
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && $('mv') && $('mv').classList.contains('fs')) toggleMapFs(false); });
+  $('cp').onclick = function () { copyText($('valCoords').textContent); toastKey('copied'); };
+  $('bq').onclick = function (e) {
+    var r = e.target.closest('[data-rm]');
+    if (r) { var q = batchQ.splice(+r.dataset.rm, 1)[0]; if (q.k && $(q.k)) $(q.k).classList.remove('q'); if (q.revertFn) q.revertFn(); renderBatchQ(); return; }
+    if (e.target.closest('#bqx')) { bqOpen = !bqOpen; renderBatchQ(); return; }
+    if (e.target.closest('#bqn')) { batchQ.forEach(function (q) { if (q.k && $(q.k)) $(q.k).classList.remove('q'); if (q.revertFn) q.revertFn(); }); batchQ = []; renderBatchQ(); return; }
+    if (e.target.closest('#bqs')) {
+      var list = batchQ.slice(); batchQ = []; renderBatchQ();
+      if (!list.length) return;
+      var byBuoy = {};
+      list.forEach(function (q) {
+        if (q.k && $(q.k)) $(q.k).classList.remove('q');
+        var bid = q.buoyId || (curB() && curB().id) || '';
+        if (!byBuoy[bid]) byBuoy[bid] = [];
+        byBuoy[bid].push(q);
+      });
+      Object.keys(byBuoy).forEach(function (bid) {
+        var grp = byBuoy[bid];
+        var tb = buoys.find(function (x) { return x.id === bid; }) || curB();
+        if (!tb) return;
+        // Single queued command in Online mode runs unified SMS-first + server fallback; multiple commands open 1 compact SMS first then notify server fallback
+        if (grp.length === 1 && grp[0].k && connMode === 'online') {
+          executeSwitchCmd(grp[0].k, grp[0].to);
           return;
         }
-      }
-      setConnMode('esp', 'proxy');
-      closeModeSheet();
-      pollLocalNetwork();
-    };
-    if ($('msEspOpenBtn')) $('msEspOpenBtn').onclick = function () { var u = getEspBaseUrl() + '/api/status'; try { window.open(u, '_blank'); } catch (e) { location.href = u; } };
-    if ($('msCopyPass')) $('msCopyPass').onclick = function () { copyText('SAYRA-1405'); toastKey('copied'); };
-    if ($('msBackBtn')) $('msBackBtn').onclick = function () { clearMsEspProbe(); msView = 'pick'; renderModeSheet(); };
-    if ($('msOnBtn')) $('msOnBtn').onclick = function () { clearMsEspProbe(); setConnMode('online'); closeModeSheet(); };
-  }
-
-  /* Exact v4.6 Localized 5-Step Animated Share Wizard (centered Desktop & iPhone) */
-  var SX_SHARE = {
-    fa: {
-      title: 'اشتراک‌گذاری اپ و داشبورد', s1: 'برای چه کسی؟', s2: 'اینترنت دارد؟', s3: 'کجاست؟', s4: 'پیامک بویه را چگونه می‌گیرد؟',
-      host: 'میزبان', hostS: 'مدیریت کامل بویه', guest: 'مهمان', guestS: 'فقط مشاهده',
-      online: 'آنلاین', onlineS: 'از راه اینترنت و سرور', offline: 'آفلاین', offlineS: 'بدون اینترنت',
-      near: 'نزدیک بویه', nearS: 'وصل به وای‌فای خود بویه', far: 'دور از بویه', farS: 'پیامک',
-      fphone: 'اتصال به گوشی دریافت‌کننده', fphoneS: 'وای‌فای/هات‌اسپات گوشی‌ای که پیامک را می‌گیرد', fself: 'خودش دریافت‌کننده است', fselfS: 'سیم‌کارت خودش در لیست بویه',
-      fnone: 'از همه دور است', fnoneS: 'نه به بویه و نه به گوشی گیرنده دسترسی دارد',
-      s5: 'کدام گوشی پیامک بویه را می‌گیرد؟', wthis: 'همین گوشی', wthisS: 'لینک از اشتراک میزبان همین گوشی ساخته می‌شود', wother: 'گوشی دیگر', wotherS: 'گوشی‌ای که الان دست من نیست',
-      wifiQ: 'وای‌فای بویه', appQ: 'اپ / داشبورد', stepsT: 'مراحل', qrHint: 'این QR را با دوربین گوشی اسکن کنید.',
-      onlineN: 'آیفون: در PWA باز می‌شود. اندروید: اگر اپ نصب باشد همان اپ، وگرنه سایت.',
-      nearN: 'اول QR وای‌فای بویه را اسکن کنید و وصل شوید، بعد QR دوم (اپ) را. دسترسی نزدیک بویه برای گوشی متصل به شبکه محلی بویه است.',
-      hostPhoneN: 'اول شخص باید به وای‌فای یا هات‌اسپات «گوشی دریافت‌کننده» وصل شود، بعد این QR را اسکن کند.',
-      hoN: 'لینک گوشی دیگر از اینجا ساخته نمی‌شود، چون آدرس محلی آن گوشی فقط روی خودش معلوم است. اشتراک باید روی همان گوشی باز شود.',
-      selfN: 'شمارهٔ شخص باید در لیست شماره‌های واسط بویه ثبت شود (توسط میزبان). متن زیر را برای ثبت بفرستید:',
-      nnN: 'در این وضعیت راهی برای دیدن داده نیست مگر اینکه شماره‌اش در لیست واسط ثبت شود (اپ خودش شماره‌ای اضافه نمی‌کند):',
-      guide: 'برای دیدن داده‌های بویه به صورت آفلاین، شمارهٔ موبایل خود را به میزبان بدهید تا در «لیست شماره‌های واسط» بویه ثبت شود.',
-      ios: 'آیفون (PWA): لینک آنلاین، لینک گوشی دریافت‌کننده، وای‌فای بویه (192.168.4.1) و پیامک آفلاین از طریق شورت‌کات آیفون پشتیبانی می‌شود.',
-      onS1: 'QR را اسکن کنید', onS2: 'اپ/سایت باز می‌شود', onS3: 'وارد شوید یا ثبت‌نام کنید',
-      nrS1: 'QR وای‌فای بویه را اسکن و وصل شوید', nrS2: 'QR دوم (اپ) را اسکن کنید', nrS3: 'داشبورد بویه باز می‌شود',
-      hpS1: 'گوشی دریافت‌کننده: هات‌اسپات را روشن کنید', hpS2: 'گوشی مقابل: به وای‌فای آن گوشی وصل شود', hpS3: 'QR را اسکن کند تا داشبورد باز شود',
-      hoS1: 'روی گوشی دریافت‌کننده، همین «اشتراک‌گذاری» را باز کنید', hoS2: 'همان مسیر را تا QR نهایی بروید', hoS3: 'QR یا لینک را برای او بفرستید',
-      sfS1: 'شمارهٔ موبایل شخص را بگیرید', sfS2: 'میزبان آن را در «لیست شماره‌های واسط» ثبت کند', sfS3: 'بویه از این به بعد پیامک را برای او هم می‌فرستد'
-    },
-    en: {
-      title: 'Share the app and dashboard', s1: 'Who is it for?', s2: 'Does it have internet?', s3: 'Where is it?', s4: 'How does it get buoy SMS?',
-      host: 'Host', hostS: 'Full buoy control', guest: 'Guest', guestS: 'View only',
-      online: 'Online', onlineS: 'Via internet & server', offline: 'Offline', offlineS: 'No internet',
-      near: 'Near the buoy', nearS: 'Join buoy Wi-Fi', far: 'Far from the buoy', farS: 'SMS',
-      fphone: 'Connect to receiver phone', fphoneS: 'Hotspot of phone receiving SMS', fself: 'Receives SMS itself', fselfS: 'SIM is in buoy relay list',
-      fnone: 'Far from everything', fnoneS: 'No access to buoy or receiver phone',
-      s5: 'Which phone receives SMS?', wthis: 'This phone', wthisS: 'Build link from this device', wother: 'Another phone', wotherS: 'Phone I do not have right now',
-      wifiQ: 'Buoy Wi-Fi', appQ: 'App / Dashboard', stepsT: 'Steps', qrHint: 'Scan this QR with the phone camera.',
-      onlineN: 'Opens PWA on iPhone or web dashboard.',
-      nearN: 'Scan the buoy Wi-Fi QR first to join, then scan the second App QR.',
-      hostPhoneN: 'The other phone must join the receiver phone hotspot first, then scan this QR.',
-      hoN: 'Another phone link must be opened directly on that phone to read its local address.',
-      selfN: 'Their mobile number must be added to the buoy relay-number list by a Host. Send this guide:',
-      nnN: 'Without internet or proximity, registering their number in the relay list is required:',
-      guide: 'To view buoy data offline, give your mobile number to the host to add to the buoy relay-number list.',
-      ios: 'iPhone (PWA): Online link, receiver phone link, buoy Wi-Fi (192.168.4.1), and Offline iPhone Shortcuts SMS are supported.',
-      onS1: 'Scan the QR', onS2: 'The app opens', onS3: 'Sign in as Guest or Host',
-      nrS1: 'Scan buoy Wi-Fi QR and join', nrS2: 'Scan the second App QR', nrS3: 'Buoy dashboard opens locally',
-      hpS1: 'Receiver phone: turn on Hotspot sharing', hpS2: 'Other phone: join that hotspot', hpS3: 'Scan the QR to open dashboard',
-      hoS1: 'Open Share wizard on the receiver phone', hoS2: 'Follow until final QR', hoS3: 'Send the QR or link to them',
-      sfS1: 'Get their mobile number', sfS2: 'Host adds it to relay numbers list', sfS3: 'Buoy sends SMS directly to them too'
-    },
-    ar: {
-      title: 'مشاركة التطبيق ولوحة التحكم', s1: 'لمن؟', s2: 'هل لديه إنترنت؟', s3: 'أين هو؟', s4: 'كيف يستلم رسائل العوامة؟',
-      host: 'مضيف', hostS: 'تحكم كامل', guest: 'ضيف', guestS: 'عرض فقط',
-      online: 'متصل', onlineS: 'عبر الإنترنت والخادم', offline: 'دون اتصال', offlineS: 'بلا إنترنت',
-      near: 'قرب العوامة', nearS: 'واي فاي العوامة', far: 'بعيداً عن العوامة', farS: 'رسائل SMS',
-      fphone: 'الاتصال بهاتف الاستقبال', fphoneS: 'واي فاي هاتف الاستقبال', fself: 'يستقبل الرسائل بنفسه', fselfS: 'شريحته في قائمة العوامة',
-      fnone: 'بعيد عن الجميع', fnoneS: 'لا وصول للعوامة ولا لهاتف الاستقبال',
-      s5: 'أي هاتف يستقبل الرسائل؟', wthis: 'هذا الهاتف', wthisS: 'بناء الرابط من هذا الهاتف', wother: 'هاتف آخر', wotherS: 'هاتف ليس معي الآن',
-      wifiQ: 'واي فاي العوامة', appQ: 'التطبيق / اللوحة', stepsT: 'الخطوات', qrHint: 'امسح هذا الرمز بكاميرا الهاتف.',
-      onlineN: 'يفتح في آيفون كـ PWA أو لوحة الويب.',
-      nearN: 'امسح رمز واي فاي العوامة أولاً ثم رمز التطبيق.',
-      hostPhoneN: 'يجب الاتصال بنقطة اتصال هاتف الاستقبال أولاً ثم مسح الرمز.',
-      hoN: 'افتح المشاركة على الهاتف الآخر لبناء رابطه المحلي.',
-      selfN: 'يجب إضافة رقمه إلى قائمة الأرقام الوسيطة للعوامة بواسطة المضيف:',
-      nnN: 'في هذا الوضع لا يمكن المشاهدة إلا بتسجيل الرقم في قائمة العوامة:',
-      guide: 'لعرض بيانات العوامة دون اتصال، أرسل رقمك للمضيف لإضافته إلى قائمة أرقام العوامة.',
-      ios: 'آيفون (PWA): يدعم الاتصال والواي فاي المحلي واختصار الرسائل.',
-      onS1: 'امسح الرمز', onS2: 'يُفتح التطبيق', onS3: 'سجّل الدخول',
-      nrS1: 'امسح رمز واي فاي العوامة واتصل', nrS2: 'امسح رمز التطبيق', nrS3: 'تفتح اللوحة المحلية',
-      hpS1: 'شغّل نقطة الاتصال على هاتف الاستقبال', hpS2: 'اتصل بها من الهاتف الآخر', hpS3: 'امسح الرمز',
-      hoS1: 'افتح معالج المشاركة على هاتف الاستقبال', hoS2: 'أكمل حتى الرمز النهائي', hoS3: 'أرسل الرابط',
-      sfS1: 'احصل على الرقم', sfS2: 'أضفه لقائمة الأرقام الوسيطة', sfS3: 'ترسل العوامة الرسائل إليه أيضاً'
+        if (grp.length === 1 && !grp[0].k && grp[0].kind && connMode === 'online') {
+          runUnifiedCommand(tb, grp[0].kind, grp[0].params, grp[0].body, grp[0].applyFn, grp[0].revertFn, grp[0].label);
+          return;
+        }
+        var parts = [];
+        grp.forEach(function (q) {
+          if (q.part) parts.push(q.part);
+          else if (Array.isArray(q.parts)) parts = parts.concat(q.parts);
+          else if (q.body) {
+            var pStr = q.body.replace(/^RA[IY]KA:(SET|CMD),?/i, '').replace(/ID=[^,]+,?/ig, '').replace(/SEQ=[^,]+,?/ig, '');
+            pStr.split(',').forEach(function (p) { if (p.trim()) parts.push(p.trim()); });
+          }
+          if (q.applyFn) q.applyFn();
+          if (q.k) {
+            tb.sw[q.k] = q.to;
+            var mpKey = q.k === 'sp' ? { robot: q.to } : q.k === 'sr' ? { rs485: q.to } : q.k === 'sd' ? { display: q.to } : { wifi: q.to, wifiOn: q.to };
+            tb.meta = Object.assign({}, tb.meta || {}, mpKey);
+          }
+        });
+        applyBuoy(tb.id);
+        saveBuoyMeta(tb);
+        var seq = S.newSeq ? S.newSeq() : String(Math.floor(10000 + Math.random() * 89999));
+        var msg = 'RAYKA:SET,ID=' + tb.id + ',SEQ=' + seq + ',' + parts.join(',');
+        recordOutboxItem(tb.sim, seq, msg, tb.id, 'wait');
+        if (connMode === 'sms' && S.sendReceiverCommand) {
+          grp.forEach(function (q) {
+            var qKind = q.k ? (q.k === 'swf' ? 'wifi' : 'switch') : q.kind;
+            if (!qKind) return;
+            var qParams = q.k ? (q.k === 'sp' ? { robot: q.to } : q.k === 'sr' ? { rs485: q.to } : q.k === 'sd' ? { display: q.to } : { on: q.to }) : (q.params || {});
+            S.sendReceiverCommand(localServerUrl, { buoy_id: tb.id, kind: qKind, params: qParams }).catch(function () {});
+          });
+        } else if (connMode === 'esp' && window.SayraEspBackend && window.SayraEspBackend.esp) {
+          window.SayraEspBackend.esp.setBaseUrl(getEspBaseUrl());
+          (async function () {
+            if (!window.SayraEspBackend.hasTok()) await window.SayraEspBackend.esp.ensureAuth();
+            for (var qi = 0; qi < grp.length; qi++) {
+              var q = grp[qi];
+              var qKind = q.k ? (q.k === 'swf' ? 'wifi' : 'switch') : q.kind;
+              if (!qKind) continue;
+              var qParams = q.k ? (q.k === 'sp' ? { robot: q.to } : q.k === 'sr' ? { rs485: q.to } : q.k === 'sd' ? { display: q.to } : { on: q.to }) : (q.params || {});
+              await window.SayraEspBackend.esp.cmd(Object.assign({ kind: qKind }, qParams));
+            }
+            setTimeout(pollLocalNetwork, 40);
+          })().catch(function () {});
+        } else if (connMode === 'esp' && S.sendNearEspCommand) {
+          grp.forEach(function (q) {
+            var qKind = q.k ? (q.k === 'swf' ? 'wifi' : 'switch') : q.kind;
+            if (!qKind) return;
+            var qParams = q.k ? (q.k === 'sp' ? { robot: q.to } : q.k === 'sr' ? { rs485: q.to } : q.k === 'sd' ? { display: q.to } : { on: q.to }) : (q.params || {});
+            S.sendNearEspCommand(getEspBaseUrl(), { buoy_id: tb.id, kind: qKind, params: qParams, sms: msg }).catch(function () {});
+          });
+        } else if (connMode === 'online' && navigator.onLine !== false && S.sb && S.ready && !(window.__RAYKA_LOCAL)) {
+          grp.forEach(function (q) {
+            var qKind = q.k ? (q.k === 'swf' ? 'wifi' : 'switch') : q.kind;
+            if (!qKind) return;
+            var qParams = q.k ? (q.k === 'sp' ? { robot: q.to } : q.k === 'sr' ? { rs485: q.to } : q.k === 'sd' ? { display: q.to } : { on: q.to }) : (q.params || {});
+            S.sb.functions.invoke('buoy-command', { body: Object.assign({ buoy_id: tb.id, kind: qKind }, qParams) }).catch(function () {});
+          });
+        } else if (S.enqueueOfflineCommand) {
+          grp.forEach(function (q) {
+            var qKind = q.k ? (q.k === 'swf' ? 'wifi' : 'switch') : q.kind;
+            if (!qKind) return;
+            var qParams = q.k ? (q.k === 'sp' ? { robot: q.to } : q.k === 'sr' ? { rs485: q.to } : q.k === 'sd' ? { display: q.to } : { on: q.to }) : (q.params || {});
+            S.enqueueOfflineCommand({ opType: 'buoy_command', body: Object.assign({ buoy_id: tb.id, kind: qKind }, qParams) });
+          });
+        }
+        toastKey('cmdSentOk', 'ok', { lbl: grp.map(function (g) { return g.label; }).join(' + ') });
+      });
     }
   };
-  function stx(k) { var t = SX_SHARE[lang] || SX_SHARE.fa; return t[k] !== undefined ? t[k] : SX_SHARE.fa[k]; }
-  var shSt = { step: 1, role: 'guest', net: 'online', dist: 'near', far: 'phone', who: '' };
-  var shHist = [];
-  window.openShareSheet = function () {
-    shSt = { step: 1, role: 'guest', net: 'online', dist: 'near', far: 'phone', who: '' };
-    shHist = [];
-    renderShareSheet();
-    $('sxsh').classList.add('show');
-    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sxsh').classList.add('open'); }); });
+  document.addEventListener('click', function (e) {
+    if (vibe && e.target && e.target.closest && e.target.closest('button,.sw,.nl,.sh-cd,.buoy-card,.acc-h,.pls,.choice-btn,.lv button,.swh button,.dbox,.role-btn,.cal-day')) {
+      haptic(35);
+    }
+  }, { passive: true, capture: true });
+  $('fseg').onclick = function (e) {
+    var btn = e.target.closest('button'); if (!btn) return;
+    var b = curB(); if (!b) return;
+    if (role !== 'host') { toastKey('hostOnlyErr', 'err'); return; }
+    if (!b.sw.sp) { toast(T('buoyOffLockNote'), 'err'); return; }
+    var nextM = +btn.dataset.m;
+    if (b.fan.m === nextM) return;
+    var onVal = nextM === 0 ? 0 : b.fan.on;
+    var parts = ['FANM=' + nextM, 'FANA=' + b.fan.a, 'FANP=' + b.fan.p, 'FANL=' + b.fan.l, 'FANON=' + onVal];
+    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
+    dispatchCommandSms(T('fanTitle') + ' · ' + (nextM === 1 ? T('fanManual') : T('fanAuto')), sms, b, function () {
+      b.fan.m = nextM; if (nextM === 0) b.fan.on = 0;
+      b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) });
+      saveBuoyMeta(b);
+      updateFanUI(); tone(560, 0.12);
+    }, null, 'fan', { m: nextM, a: b.fan.a, p: b.fan.p, l: b.fan.l, on: onVal }, parts);
   };
-  window.closeShareSheet = function () { $('sxsh').classList.remove('open'); setTimeout(function () { $('sxsh').classList.remove('show'); }, 350); };
-  function shTotalSteps() { return shSt.step >= 3 && shSt.net === 'online' ? 3 : shSt.dist === 'near' && shSt.step >= 4 ? 4 : shSt.far === 'none' && shSt.step >= 5 ? 5 : 6; }
-  function renderShareSheet() {
-    var ico = function (cls, k, sz) { return '<i class="' + cls + '">' + I(k, sz || 22) + '</i>'; };
-    var scene = function (inner) { return '<div class="sh-an shx" style="height:82px;margin-bottom:8px">' + inner + '</div>'; };
-    var stepsHtml = function (keys) {
-      return '<div class="sh-st"><b>' + esc(stx('stepsT')) + '</b><ol style="margin:4px 0 0;padding-inline-start:18px">' +
-        keys.map(function (k) { return '<li>' + esc(stx(k)) + '</li>'; }).join('') + '</ol></div>';
-    };
-    var qbox = function (txt, label, link) {
-      return '<div class="sh-qb"><div class="q">' + (window.sayraQR ? window.sayraQR(txt, 156) : '') + '</div>' +
-        (label ? '<b style="margin-bottom:4px">' + esc(label) + '</b>' : '') +
-        (link ? '<div class="ref-code" style="font-size:.7rem;margin:6px auto">' + esc(link) + '</div><button type="button" class="btn btn-sm" style="margin:4px auto 0" data-copy="' + esc(link) + '">' + esc(T('copyBtn')) + '</button>' : '') + '</div>';
-    };
-    var tot = shTotalSteps(), h = '<div class="gr"></div><h4 style="font-weight:800;margin-bottom:2px;text-align:center">' + esc(stx('title')) + '</h4><div class="sh-dots">';
-    for (var di = 1; di <= tot; di++) h += '<i class="' + (di <= shSt.step ? 'on' : '') + '"></i>';
-    h += '</div>';
+  $('fm').onclick = function (e) {
+    var l = e.target.closest('[data-l]'); if (!l) return;
+    var b = curB(); if (!b) return;
+    if (role !== 'host') { toastKey('hostOnlyErr', 'err'); return; }
+    if (!b.sw.sp) { toast(T('buoyOffLockNote'), 'err'); return; }
+    var nextL = +l.dataset.l;
+    if (!b.fan.on) {
+      b.fan.m = 1; b.fan.l = nextL; updateFanUI(); tone(600, 0.12);
+      return;
+    }
+    if (b.fan.l === nextL) return;
+    var parts = ['FANM=1', 'FANA=' + b.fan.a, 'FANP=' + b.fan.p, 'FANL=' + nextL, 'FANON=1'];
+    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
+    dispatchCommandSms(T('fanTitle') + ' · ' + T('fanManual'), sms, b, function () {
+      b.fan.l = nextL; b.fan.m = 1;
+      b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) });
+      saveBuoyMeta(b);
+      updateFanUI(); tone(600, 0.12);
+    }, null, 'fan', { m: 1, a: b.fan.a, p: b.fan.p, l: nextL, on: 1 }, parts);
+  };
+  $('fpw').onclick = function () {
+    var b = curB(); if (!b) return;
+    if (role !== 'host') { toastKey('hostOnlyErr', 'err'); return; }
+    if (!b.sw.sp) { toast(T('buoyOffLockNote'), 'err'); return; }
+    var nextOn = b.fan.on ? 0 : 1;
+    var parts = ['FANM=1', 'FANA=' + b.fan.a, 'FANP=' + b.fan.p, 'FANL=' + b.fan.l, 'FANON=' + nextOn];
+    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
+    dispatchCommandSms(nextOn ? T('fanBtnOn') : T('fanBtnOff'), sms, b, function () {
+      b.fan.m = 1; b.fan.on = nextOn;
+      b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) });
+      saveBuoyMeta(b);
+      updateFanUI(); tone(nextOn ? 760 : 430, 0.18);
+    }, null, 'fan', { m: 1, a: b.fan.a, p: b.fan.p, l: b.fan.l, on: nextOn }, parts);
+  };
+  $('fas').onchange = function () {
+    var b = curB(); if (!b) return;
+    var self = this, prevA = b.fan.a, nextA = this.checked ? 1 : 0;
+    if (role !== 'host' || !b.sw.sp) { self.checked = !!prevA; toast(role !== 'host' ? T('hostOnlyErr') : T('buoyOffLockNote'), 'err'); return; }
+    var parts = ['FANM=' + b.fan.m, 'FANA=' + nextA, 'FANP=' + b.fan.p, 'FANL=' + b.fan.l, 'FANON=' + b.fan.on];
+    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
+    dispatchCommandSms(T('fanAutoSpd'), sms, b, function () {
+      b.fan.a = nextA; b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) }); saveBuoyMeta(b);
+      updateFanUI(); tone(520, 0.12);
+    }, function () {
+      self.checked = !!prevA;
+    }, 'fan', { m: b.fan.m, a: nextA, p: b.fan.p, l: b.fan.l, on: b.fan.on }, parts);
+  };
+  $('frg').oninput = function () {
+    var b = curB();
+    if (role !== 'host' || !(b && b.sw && b.sw.sp)) return;
+    this.style.setProperty('--v', this.value + '%');
+    $('fbig').textContent = F(this.value) + (lang === 'en' ? '%' : '٪');
+  };
+  $('frg').onchange = function () {
+    var b = curB(); if (!b) return;
+    var prevP = b.fan.p, nextP = +this.value;
+    if (role !== 'host' || !b.sw.sp) { this.value = prevP; return; }
+    if (nextP === prevP) return;
+    var parts = ['FANM=' + b.fan.m, 'FANA=' + b.fan.a, 'FANP=' + nextP, 'FANL=' + b.fan.l, 'FANON=' + b.fan.on];
+    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
+    dispatchCommandSms(T('fanTitle') + ' (' + F(nextP) + (lang === 'en' ? '%' : '٪') + ')', sms, b, function () {
+      b.fan.p = nextP; b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) }); saveBuoyMeta(b);
+      updateFanUI(); tone(620, 0.12);
+    }, function () {
+      updateFanUI();
+    }, 'fan', { m: b.fan.m, a: b.fan.a, p: nextP, l: b.fan.l, on: b.fan.on }, parts);
+  };
 
-    if (shSt.step === 1) {
-      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s1')) + '</p><div class="sh-grid">' +
-        '<button type="button" class="sh-cd" data-sh="role:host"><div class="sh-an shx">' + ico('c3', 'shield', 24) + ico('c1', 'life', 22) + '</div><b>' + esc(stx('host')) + '</b><small>' + esc(stx('hostS')) + '</small></button>' +
-        '<button type="button" class="sh-cd" data-sh="role:guest"><div class="sh-an shx">' + ico('c2', 'user', 24) + ico('c1', 'eye', 22) + '</div><b>' + esc(stx('guest')) + '</b><small>' + esc(stx('guestS')) + '</small></button></div>';
-    } else if (shSt.step === 2) {
-      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s2')) + '</p><div class="sh-grid">' +
-        '<button type="button" class="sh-cd" data-sh="net:online"><div class="sh-an shx">' + ico('c1', 'phone', 22) + ico('c1 fl', 'wifi', 18) + ico('c2', 'cloud', 22) + '</div><b>' + esc(stx('online')) + '</b><small>' + esc(stx('onlineS')) + '</small></button>' +
-        '<button type="button" class="sh-cd" data-sh="net:offline"><div class="sh-an shx">' + ico('c3', 'phone', 22) + ico('c4', 'plane', 20) + ico('c3', 'ban', 20) + '</div><b>' + esc(stx('offline')) + '</b><small>' + esc(stx('offlineS')) + '</small></button></div>';
-    } else if (shSt.step === 3 && shSt.net === 'offline') {
-      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s3')) + '</p><div class="sh-grid">' +
-        '<button type="button" class="sh-cd" data-sh="dist:near"><div class="sh-an shx">' + ico('c3', 'life', 23) + ico('c1 fl', 'wifi', 18) + ico('c1', 'phone', 22) + '</div><b>' + esc(stx('near')) + '</b><small>' + esc(stx('nearS')) + '</small></button>' +
-        '<button type="button" class="sh-cd" data-sh="dist:far"><div class="sh-an shx">' + ico('c4', 'tw', 22) + ico('c3 fl', 'sms', 18) + ico('c2', 'phone', 22) + '</div><b>' + esc(stx('far')) + '</b><small>' + esc(stx('farS')) + '</small></button></div>';
-    } else if (shSt.step === 4 && shSt.net === 'offline' && shSt.dist === 'far') {
-      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s4')) + '</p><div class="sh-grid sh-grid-3">' +
-        '<button type="button" class="sh-cd" data-sh="far:phone"><div class="sh-an shx">' + ico('c1', 'phone', 20) + ico('c1 fl', 'wifi', 17) + ico('c2', 'phone', 20) + '</div><b>' + esc(stx('fphone')) + '</b><small>' + esc(stx('fphoneS')) + '</small></button>' +
-        '<button type="button" class="sh-cd" data-sh="far:self"><div class="sh-an shx">' + ico('c4', 'tw', 20) + ico('c3 fl', 'sms', 17) + ico('c2', 'sim', 20) + '</div><b>' + esc(stx('fself')) + '</b><small>' + esc(stx('fselfS')) + '</small></button>' +
-        '<button type="button" class="sh-cd" data-sh="far:none"><div class="sh-an shx">' + ico('c4', 'tw', 20) + ico('c3 fl', 'linkOff', 17) + ico('c2', 'phone', 20) + '</div><b>' + esc(stx('fnone')) + '</b><small>' + esc(stx('fnoneS')) + '</small></button></div>';
-    } else if (shSt.step === 5 && shSt.net === 'offline' && shSt.dist === 'far' && shSt.far === 'phone' && !shSt.who) {
-      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s5')) + '</p><div class="sh-grid">' +
-        '<button type="button" class="sh-cd" data-sh="who:this"><div class="sh-an shx">' + ico('c2', 'phone', 22) + ico('c1 fl', 'wifi', 18) + ico('c1', 'user', 22) + '</div><b>' + esc(stx('wthis')) + '</b><small>' + esc(stx('wthisS')) + '</small></button>' +
-        '<button type="button" class="sh-cd" data-sh="who:other"><div class="sh-an shx">' + ico('c3', 'phone', 22) + ico('c4 fl', 'share', 18) + ico('c1', 'user', 22) + '</div><b>' + esc(stx('wother')) + '</b><small>' + esc(stx('wotherS')) + '</small></button></div>';
-    } else {
-      var ref = (currentUser && currentUser.referralCode) || ($('refCodeTxt') && $('refCodeTxt').textContent) || '';
-      var hm = (currentUser && currentUser.mobile) || '';
-      var baseUrl = 'https://sayra-buoy.amirsh00.ir/?role=' + shSt.role + (shSt.role === 'guest' && ref ? ('&hm=' + encodeURIComponent(hm) + '&ref=' + encodeURIComponent(ref)) : '');
-      var warnIos = '';
-      if (shSt.net === 'online') {
-        h += scene(ico('c1', 'phone', 22) + ico('c1 fl', 'wifi', 18) + ico('c2', 'cloud', 22) + ico('c3', 'life', 22)) +
-          '<p class="note-muted" style="text-align:center">' + esc(stx('qrHint')) + '</p>' +
-          '<div class="sh-qrs">' + qbox(baseUrl, '', baseUrl) + '</div>' +
-          stepsHtml(['onS1', 'onS2', 'onS3']) + '<div class="sh-st">' + esc(stx('onlineN')) + '</div>';
-      } else if (shSt.dist === 'near') {
-        var wifiStr = 'WIFI:T:WPA;S:SAYRA-Buoy;P:SAYRA-1405;;', appLocal = 'http://192.168.4.1/';
-        h += scene(ico('c3', 'life', 23) + ico('c1 fl', 'wifi', 18) + ico('c1', 'phone', 22)) +
-          '<p class="note-muted" style="text-align:center">' + esc(stx('qrHint')) + '</p>' +
-          '<div class="sh-qrs">' + qbox(wifiStr, stx('wifiQ'), 'SAYRA-Buoy / SAYRA-1405') + qbox(appLocal, stx('appQ'), appLocal) + '</div>' +
-          stepsHtml(['nrS1', 'nrS2', 'nrS3']) + '<div class="sh-st warn">' + esc(stx('nearN')) + '</div>' + warnIos;
-      } else if (shSt.far === 'phone' && shSt.who === 'other') {
-        h += scene(ico('c3', 'phone', 22) + ico('c4 fl', 'share', 18) + ico('c2', 'phone', 22)) +
-          stepsHtml(['hoS1', 'hoS2', 'hoS3']) + '<div class="sh-st warn">' + esc(stx('hoN')) + '</div>' + warnIos;
-      } else if (shSt.far === 'phone') {
-        var hotUrl = 'http://192.168.43.1:8787/?role=' + shSt.role;
-        h += scene(ico('c2', 'phone', 22) + ico('c1 fl', 'wifi', 18) + ico('c1', 'phone', 22)) +
-          '<p class="note-muted" style="text-align:center">' + esc(stx('qrHint')) + '</p>' +
-          '<div class="sh-qrs">' + qbox(hotUrl, '', hotUrl) + '</div>' +
-          stepsHtml(['hpS1', 'hpS2', 'hpS3']) + '<div class="sh-st">' + esc(stx('hostPhoneN')) + '</div>' + warnIos;
-      } else if (shSt.far === 'none') {
-        var gTxt = stx('guide');
-        h += scene(ico('c4', 'tw', 22) + ico('c3 fl', 'linkOff', 18) + ico('c2', 'phone', 22)) +
-          '<div class="sh-st warn">' + esc(stx('nnN')) + '<div class="ref-code" style="font-size:.76rem;margin:8px 0;direction:inherit">' + esc(gTxt) + '</div>' +
-          '<button type="button" class="btn btn-sm" data-copy="' + esc(gTxt) + '">' + esc(T('copyBtn')) + '</button></div>' + stepsHtml(['sfS1', 'sfS2', 'sfS3']);
-      } else {
-        var smsLink = baseUrl + '&mode=sms', gTxt2 = stx('guide');
-        h += scene(ico('c4', 'tw', 22) + ico('c3 fl', 'sms', 18) + ico('c2', 'sim', 22
+  /* Exact v4.6 Two-Layer Stereo Ocean Surf Synthesizer (buildOcean) */
+  function buildOcean(ctx, dest, volume) {
+    var sr = ctx.sampleRate, len = Math.floor(sr * 6), fade = Math.floor(sr * 0.5);
+    var buf = ctx.createBuffer(2, len, sr);
+    for (var ch = 0; ch < 2; ch++) {
+      var out = buf.getChannelData(ch);
+      var raw = new Float32Array(len + fade);
+      var b0 = 0, b1 = 0, b2 = 0;
+      for (var i = 0; i < len + fade; i++) {
+        var w = Math.random() * 2 - 1;
+        b0 = 0.99 * b0 + w * 0.05;
+        b1 = 0.96 * b1 + w * 0.09;
+        b2 = 0.70 * b2 + w * 0.25;
+        raw[i] = (b0 + b1 + b2 * 0.35) * 0.5;
+      }
+      for (var k = 0; k < fade; k++) {
+        var a = Math.sqrt(k / fade), bb = Math.sqrt(1 - k / fade);
+        out[k] = raw[k] * a + raw[len + k] * bb;
+      }
+      for (var j = fade; j < len; j++) out[j] = raw[j];
+    }
+    var master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, ctx.currentTime);
+    master.gain.exponentialRampToValueAtTime(Math.max(0.01, volume), ctx.currentTime + 3);
+    var comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.3;
+    var trim = ctx.createGain(); trim.gain.value = 0.7;
+    master.connect(comp).connect(trim).connect(dest);
+
+    var s1 = ctx.createBufferSource(); s1.buffer = buf; s1.loop = true;
+    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650; lp.Q.value = 0.7;
+    var swell = ctx.createGain(); swell.gain.value = 1.1;
+    s1.connect(lp).connect(swell).connect(master); s1.start();
+
+    var s2 = ctx.createBufferSource(); s2.buffer = buf; s2.loop = true;
+    var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2200; bp.Q.value = 0.5;
+    var foam = ctx.createGain(); foam.gain.value = 0.28;
+    s2.connect(bp).connect(foam).connect(master); s2.start(ctx.currentTime, 2.3);
+
+    var lfos = [];
+    [[0.085, 0.7, swell.gain, 0], [0.07, 280, lp.frequency, 1.3], [0.12, 0.2, foam.gain, 2.1]].forEach(function (cfg) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = cfg[0]; g.gain.value = cfg[1];
+      o.connect(g).connect(cfg[2]);
+      o.start(ctx.currentTime + cfg[3]);
+      lfos.push(o);
+    });
+    return {
+      stop: function (fadeSec) {
+        var f = (fadeSec == null ? 0.6 : fadeSec), now = ctx.currentTime;
+        master.gain.cancelScheduledValues(now);
+        master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), now);
+        master.gain.exponentialRampToValueAtTime(0.0001, now + f);
+        setTimeout(function () {
+          [s1, s2].concat(lfos).forEach(function (n) { try { n.stop(); } catch (e) {} });
+        }, (f + 0.05) * 1000);
+      }
+    };
+  }
+
+  $('oc').onclick = function (e) {
+    if (e) e.stopPropagation();
+    var b = this;
+    if (oceanWantOn && (oct || !b.classList.contains('off'))) {
+      oceanWantOn = false;
+      if (oct) { try { oct.stop(0.6); } catch (err) {} oct = null; }
+      b.classList.add('off');
+      return;
+    }
+    oceanWantOn = true;
+    try {
+      au = au || new (window.AudioContext || window.webkitAudioContext)();
+      if (au.state === 'suspended') au.resume();
+      oct = buildOcean(au, au.destination, 0.085);
+      b.classList.remove('off');
+    } catch (err) {}
+  };
+  document.addEventListener('pointerdown', function onFirstGesture(e) {
+    if (e && e.target && e.target.closest && e.target.closest('#oc')) return;
+    startOceanAuto();
+    document.removeEventListener('pointerdown', onFirstGesture);
+  }, { passive: true });
+
+  [].forEach.call(document.querySelectorAll('.fan .nt'), function (n) {
+    var btn = document.createElement('button'); btn.className = 'hp'; btn.type = 'button'; btn.innerHTML = T('helpBtn');
+    btn.onclick = function () { n.classList.toggle('o'); };
+    n.parentNode.insertBefore(btn, n);
+  });
+
+  if ('IntersectionObserver' in window) {
+    var animIo = new IntersectionObserver(function (entries) {
+      entries.forEach(function (ent) { ent.target.classList.toggle('is-offscreen', !ent.isIntersecting); });
+    });
+    [].forEach.call(document.querySelectorAll('.g.c'), function (card) { animIo.observe(card); });
+  }
+
+  /* Zero-reflow cached hover glow (skip .mp map container; 1 rAF per move, 0 layout reads on move) */
+  var hoverCard = null, hoverRect = null, hoverRaf = 0, lastPx = 0, lastPy = 0;
+  document.addEventListener('pointerover', function (e) {
+    var c = e.target.closest && e.target.closest('.g:not(.mp)');
+    if (c !== hoverCard) { hoverCard = c; hoverRect = c ? c.getBoundingClientRect() : null; }
+  }, { passive: true });
+  document.addEventListener('pointermove', function (e) {
+    if (!hoverCard || !hoverRect) return;
+    lastPx = e.clientX; lastPy = e.clientY;
+    if (hoverRaf) return;
+    hoverRaf = requestAnimationFrame(function () {
+      hoverRaf = 0;
+      if (!hoverCard || !hoverRect) return;
+      hoverCard.style.setProperty('--mx', (lastPx - hoverRect.left) + 'px');
+      hoverCard.style.setProperty('--my', (lastPy - hoverRect.top) + 'px');
+    });
+  }, { passive: true });
+  var islEl = document.querySelector('.isl'), islScrolled = false;
+  addEventListener('scroll', function () {
+    var next = scrollY > 12;
+    if (islEl && next !== islScrolled) { islScrolled = next; islEl.classList.toggle('sc2', next); }
+  }, { passive: true });
+
+  function tickClk(force) {
+    if (themeMode === 'auto') {
+      var autoT = resolveClockTheme('auto');
+      if (autoT !== theme) {
+        syncThemeUI();
+        if (window.SayraImuHorizon) window.SayraImuHorizon.redrawNow();
+        if (liveTile && liveTile.refreshTheme) liveTile.refreshTheme();
+        if (detTileLayer && detTileLayer.refreshTheme) detTileLayer.refreshTheme();
+        if (curSection === 'buoy-detail') { seriesCache.key = ''; renderDetailAll(); }
+      }
+    }
+    if (!force && ($('appShell').style.display === 'none' || curSection !== 'recent-data')) return;
+    var sec = Math.floor(Date.now() / 1000);
+    if (!force && sec === lastClkSec) return;
+    lastClkSec = sec;
+    var d = new Date(), b = curB(), nxVal = '—';
+    if (b && b.intervalSec) {
+      var ivMs = Math.max(1000, b.intervalSec * 1000);
+      var baseMs = b.lastTelTs || Date.now();
+      var rem = ivMs - ((Date.now() - baseMs) % ivMs);
+      var h = Math.floor(rem / 3600000), m = Math.floor(rem % 3600000 / 60000), s = Math.floor(rem % 60000 / 1000);
+      var z = function (n) { return F(n).padStart(2, F(0)); };
+      nxVal = z(h) + ':' + z(m) + ':' + z(s);
+    }
+    if ($('nx') && nxVal !== lastNxTxt) { lastNxTxt = nxVal; $('nx').textContent = nxVal; }
+    var nowVal = d.toLocaleDateString(dateLocale()) + ' · ' + d.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if ($('now') && nowVal !== lastNowTxt) { lastNowTxt = nowVal; $('now').textContent = nowVal; }
+  }
+
+  function handleUrlStartupParams() {
+    try {
+      var sp = new URLSearchParams(location.search || '');
+      var hm = sp.get('hm') || sp.get('mobile'), ref = sp.get('ref'), rParam = sp.get('role');
+      if (ref || rParam === 'guest') {
+        selectRole('guest');
+        if (hm && $('guestMobile')) $('guestMobile').value = hm;
+        if (ref && $('guestRef')) $('guestRef').value = ref;
+      }
+      var smsIn = sp.get('sms_in') || sp.get('sms');
+      if (smsIn) {
+        parseAndApplySayraSms(smsIn, 'URL');
+        sp.delete('sms_in'); sp.delete('sms'); sp.delete('from'); sp.delete('sender');
+        var qs = sp.toString();
+        history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
+      }
+      if (window.__RAYKA_LOCAL) {
+        var lr = window.__RAYKA_LOCAL.role || 'guest';
+        localServerUrl = location.origin;
+        currentUser = { role: lr, uid: 'local-' + lr, username: lr === 'host' ? 'میزبان محلی' : 'مهمان محلی', local: true };
+        connMode = 'sms'; smsReceiver = 'proxy';
+        enterApp(lr);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  mountIcons();
+  syncThemeUI();
+  syncAuthFormInputsState();
+  if (window.renderSavedLogins) renderSavedLogins();
+  tickClk(true);
+  setInterval(function () { if (!document.hidden) tickClk(false); }, 1000);
+
+  /* Strict Credential Entry: never auto-enter dashboard on reload/launch; always require password or Autofill */
+  (async function bootSession() {
+    if (S.hydrateOfflineCachesFromIdb) { try { await S.hydrateOfflineCachesFromIdb(); } catch (e) {} }
+    if (window.renderSavedLogins) renderSavedLogins();
+    handleUrlStartupParams();
+  })();
+})();

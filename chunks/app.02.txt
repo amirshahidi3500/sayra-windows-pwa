@@ -1,4 +1,24 @@
-ر البريد من خادم Supabase (خطأ SMTP). يرجى التحقق من إعدادات SMTP.',
+ تعبئة جميع الحقول المطلوبة.',
+      errBadEmail: 'يرجى إدخال بريد إلكتروني صالح.',
+      errWeakPassword: 'يجب أن تكون كلمة المرور 6 أحرف على الأقل.',
+      errBadCreds: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+      rememberHostLbl: 'حفظ بيانات الدخول واقتراحها في المرات القادمة',
+      savedAccountsTitle: 'الحسابات المحفوظة (التحقق بقفل الهاتف)',
+      savedGuestTitle: 'بيانات الضيف السابقة (اختر أو عدّل يدوياً)',
+      devLockAuthNeed: 'التحقق من قفل الهاتف / البصمة · سايرا',
+      devLockCancelled: 'تم إلغاء قفل الهاتف؛ أدخل كلمة المرور يدوياً.',
+      devLockUnsup: 'قفل الشاشة غير متاح على هذا الرابط؛ أدخل كلمة المرور يدوياً.',
+      devLockNoPin: 'لا يوجد قفل شاشة مفعّل على هذا الهاتف؛ أدخل كلمة المرور يدوياً.',
+      bsCapFirstNote: 'للمرة الأولى: أدخل سعة بطارية هذه العوامة (مثلاً 10000 mAh) واحفظها؛ تعتمد جميع الحسابات عليها.',
+      pwGoBuoySetNote: 'لم يتم إدخال سعة بطارية هذه العوامة في إعدادات العوامة بعد.',
+      pwGoBuoySetBtn: 'ضبط سعة البطارية من إعدادات العوامة',
+      errHostNotFound: 'لم يتم العثور على المضيف بهذه البيانات.',
+      errRateLimit: 'يرجى الانتظار قليلاً قبل طلب رمز جديد.',
+      errWrongCode: 'الرمز غير صحيح أو منتهي الصلاحية.',
+      errNet: 'تعذر الاتصال بالخادم؛ تحقق من الإنترنت.',
+      errOfflineNeedCache: 'لتفعيل الدخول دون إنترنت، سجّل الدخول مرة واحدة بوجود الإنترنت على هذا الجهاز.',
+      errSmtpFailed: 'فشل خادم البريد SMTP (تحقق من كلمة مرور تطبيق Gmail في إعدادات Supabase). استخدم التحقق بكلمة المرور أو الرمز الحالي.',
+      errBuoySmtpFailed: 'تعذر إرسال رمز التحقق عبر البريد من خادم Supabase (خطأ SMTP). يرجى التحقق من إعدادات SMTP.',
       pairSmsTitle: 'رسالة ربط العوامة جاهزة',
       pairSmsHint: 'أرسل هذه الرسالة إلى شريحة العوامة لإتمام الربط:',
       pairSmsQueuedHint: 'تمت إضافة رسالة الربط إلى قائمة الإرسال في تطبيق أندرويد؛ ويمكنك نسخها أدناه أيضاً:',
@@ -176,7 +196,7 @@
         sp: typeof m.robot === 'boolean' ? m.robot : true,
         sr: typeof m.rs485 === 'boolean' ? m.rs485 : true,
         sd: typeof m.display === 'boolean' ? m.display : true,
-        swf: typeof m.wifi === 'boolean' ? m.wifi : false
+        swf: typeof m.wifi === 'boolean' ? m.wifi : (typeof m.wifiOn === 'boolean' ? m.wifiOn : false)
       },
       fan: (m.fan && typeof m.fan === 'object') ? Object.assign({ m: 0, a: 1, p: 60, l: 2, on: 0 }, m.fan) : { m: 0, a: 1, p: 60, l: 2, on: 0 },
       meta: m
@@ -491,4 +511,60 @@
     } else {
       u = ($('suUser') && $('suUser').value || '').trim();
       em = ($('suEmail') && $('suEmail').value || '').trim().toLowerCase();
-      pw = ($('suPass') &
+      pw = ($('suPass') && $('suPass').value || '').trim();
+      mob = S.cleanPhone ? S.cleanPhone(($('suMobile') && $('suMobile').value) || '') : (($('suMobile') && $('suMobile').value) || '').trim();
+    }
+    if (!u || !em || !pw || !mob) { showAuthError(T('errFillAllFields')); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { showAuthError(T('errBadEmail')); return; }
+    if (pw.length < 6) { showAuthError(T('errWeakPassword')); return; }
+    if (!S.sb || !S.ready || navigator.onLine === false) { showAuthError(T('errNet')); return; }
+
+    pendingSignup = { username: u, email: em, password: pw, mobile: mob };
+    var btn = $('btnSendSignupCode'); if (btn) btn.disabled = true;
+    try {
+      var r = await S.sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: true } });
+      if (r.error) {
+        var m = String(r.error.message || '').toLowerCase();
+        var isSmtp = (r.error.status >= 500) || /535|smtp|badcredentials|unexpected_failure|sending.*email/i.test(m);
+        showAuthError(isSmtp ? T('errSmtpFailed') : (r.error.status === 429 || m.indexOf('rate') >= 0 || m.indexOf('seconds') >= 0) ? T('errRateLimit') : T('errNet'));
+        return;
+      }
+      $('signupStep1').style.display = 'none';
+      $('signupStep2').style.display = 'flex';
+      toastKey('codeResent', 'info');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.confirmActivation = async function () {
+    hideAuthError();
+    var code = S.normDigits(($('suCode') && $('suCode').value) || '').trim().replace(/\s+/g, '');
+    if (!pendingSignup || !code) { showAuthError(T('errWrongCode')); return; }
+    var btn = $('btnConfirmSignup'); if (btn) btn.disabled = true;
+    try {
+      var v = await S.sb.auth.verifyOtp({ email: pendingSignup.email, token: code, type: 'email' });
+      if (v.error || !v.data || !v.data.user) { showAuthError(T('errWrongCode')); return; }
+      var uid = v.data.user.id;
+      var ex = await S.sb.from('hosts').select('id').eq('id', uid).maybeSingle();
+      if (ex.data) {
+        await S.sb.auth.signOut();
+        pendingSignup = null; backSignup1();
+        showAuthError(lang === 'en' ? 'This email is already registered.' : 'این ایمیل قبلاً ثبت‌نام شده است.');
+        return;
+      }
+      var pwRes = await S.sb.auth.updateUser({ password: pendingSignup.password });
+      var samePw = pwRes.error && (pwRes.error.code === 'same_password' || /different from the old/i.test(pwRes.error.message || ''));
+      if (pwRes.error && !samePw) { showAuthError(T('errWeakPassword')); return; }
+
+      var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', row = null, dbErr = null;
+      for (var attempt = 0; attempt < 5; attempt++) {
+        var rc = ''; for (var k = 0; k < 6; k++) rc += chars[Math.floor(Math.random() * chars.length)];
+        var ur = await S.sb.from('hosts').upsert({
+          id: uid, username: pendingSignup.username, email: pendingSignup.email,
+          mobile: pendingSignup.mobile, referral_code: rc
+        }).select().single();
+        row = ur.data; dbErr = ur.error;
+        if (!dbErr || dbErr.code !== '23505') break;
+      }
+      if (dbErr || !row) { showAuthError(T('errNe

@@ -1,60 +1,4 @@
-& $('suPass').value || '').trim();
-      mob = S.cleanPhone ? S.cleanPhone(($('suMobile') && $('suMobile').value) || '') : (($('suMobile') && $('suMobile').value) || '').trim();
-    }
-    if (!u || !em || !pw || !mob) { showAuthError(T('errFillAllFields')); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { showAuthError(T('errBadEmail')); return; }
-    if (pw.length < 6) { showAuthError(T('errWeakPassword')); return; }
-    if (!S.sb || !S.ready || navigator.onLine === false) { showAuthError(T('errNet')); return; }
-
-    pendingSignup = { username: u, email: em, password: pw, mobile: mob };
-    var btn = $('btnSendSignupCode'); if (btn) btn.disabled = true;
-    try {
-      var r = await S.sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: true } });
-      if (r.error) {
-        var m = String(r.error.message || '').toLowerCase();
-        var isSmtp = (r.error.status >= 500) || /535|smtp|badcredentials|unexpected_failure|sending.*email/i.test(m);
-        showAuthError(isSmtp ? T('errSmtpFailed') : (r.error.status === 429 || m.indexOf('rate') >= 0 || m.indexOf('seconds') >= 0) ? T('errRateLimit') : T('errNet'));
-        return;
-      }
-      $('signupStep1').style.display = 'none';
-      $('signupStep2').style.display = 'flex';
-      toastKey('codeResent', 'info');
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  };
-
-  window.confirmActivation = async function () {
-    hideAuthError();
-    var code = S.normDigits(($('suCode') && $('suCode').value) || '').trim().replace(/\s+/g, '');
-    if (!pendingSignup || !code) { showAuthError(T('errWrongCode')); return; }
-    var btn = $('btnConfirmSignup'); if (btn) btn.disabled = true;
-    try {
-      var v = await S.sb.auth.verifyOtp({ email: pendingSignup.email, token: code, type: 'email' });
-      if (v.error || !v.data || !v.data.user) { showAuthError(T('errWrongCode')); return; }
-      var uid = v.data.user.id;
-      var ex = await S.sb.from('hosts').select('id').eq('id', uid).maybeSingle();
-      if (ex.data) {
-        await S.sb.auth.signOut();
-        pendingSignup = null; backSignup1();
-        showAuthError(lang === 'en' ? 'This email is already registered.' : 'این ایمیل قبلاً ثبت‌نام شده است.');
-        return;
-      }
-      var pwRes = await S.sb.auth.updateUser({ password: pendingSignup.password });
-      var samePw = pwRes.error && (pwRes.error.code === 'same_password' || /different from the old/i.test(pwRes.error.message || ''));
-      if (pwRes.error && !samePw) { showAuthError(T('errWeakPassword')); return; }
-
-      var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', row = null, dbErr = null;
-      for (var attempt = 0; attempt < 5; attempt++) {
-        var rc = ''; for (var k = 0; k < 6; k++) rc += chars[Math.floor(Math.random() * chars.length)];
-        var ur = await S.sb.from('hosts').upsert({
-          id: uid, username: pendingSignup.username, email: pendingSignup.email,
-          mobile: pendingSignup.mobile, referral_code: rc
-        }).select().single();
-        row = ur.data; dbErr = ur.error;
-        if (!dbErr || dbErr.code !== '23505') break;
-      }
-      if (dbErr || !row) { showAuthError(T('errNet')); return; }
+t')); return; }
       if (row.host_code && row.referral_code !== row.host_code) {
         var r2 = await S.sb.from('hosts').update({ referral_code: row.host_code }).eq('id', uid).select().single();
         if (!r2.error && r2.data) row = r2.data;
@@ -563,9 +507,28 @@
       var list = res.data;
       if (!list.length && buoys.length && connMode !== 'online') return;
 
+      var dirtyMap = (S.getDirtyMap && S.getDirtyMap()) || {};
       buoys = list.map(function (row) {
         var old = prevById[row.id];
         var nb = makeEmptyBuoy(row);
+        var dirty = dirtyMap[row.id];
+        var sMeta = (row.meta && typeof row.meta === 'object') ? row.meta : {};
+        var sTs = Number(sMeta._metaTs || (sMeta.updatedAt ? Date.parse(sMeta.updatedAt) : 0) || 0);
+        var oldTs = Number((old && old.meta && old.meta._metaTs) || 0);
+        var keepLocalMeta = !!(old && ((dirty && dirty.updatedAt && dirty.updatedAt > sTs) || oldTs > sTs));
+        if (keepLocalMeta) {
+          nb.meta = Object.assign({}, nb.meta || {}, old.meta || {});
+          if (old.sw) nb.sw = Object.assign({}, nb.sw, old.sw);
+          if (old.fan) nb.fan = Object.assign({}, nb.fan, old.fan);
+          if (typeof old.missionOn === 'boolean') nb.missionOn = old.missionOn;
+          if (old.msStart) nb.msStart = old.msStart;
+          if (old.msEnd) nb.msEnd = old.msEnd;
+          if (old.intervalSec) nb.intervalSec = old.intervalSec;
+          if (Array.isArray(old.recipients) && old.recipients.length) nb.recipients = old.recipients.slice();
+          if (typeof old.mainIdx === 'number') nb.mainIdx = old.mainIdx;
+          if (old.relay) nb.relay = old.relay;
+          if (old.batCycles != null) nb.batCycles = old.batCycles;
+        }
         if (old && old.hasData) {
           ['lat', 'lon', 'vbat', 'soc', 'ti', 'to', 'rh', 'curr', 'rssi', 'sat', 'roll', 'pitch', 'yaw', 'gsm', 'gps', 'leak', 'lastUpdate', 'lastTelTs', 'hasData'].forEach(function (k) {
             if (old[k] !== null && old[k] !== undefined) nb[k] = old[k];
@@ -576,4 +539,198 @@
       });
       if (!buoys.some(function (x) { return x.id === activeBuoyId; })) {
         activeBuoyId = buoys[0] ? buoys[0].id : null;
-        pen
+        pendingBuoyId = activeBuoyId;
+        detailBuoyId = activeBuoyId;
+      }
+      persistBuoySnapshot();
+      applyBuoy(activeBuoyId);
+      if (window.SayraImuHorizon) window.SayraImuHorizon.redrawNow();
+      renderFleet();
+      startPairPoll();
+    } catch (e) {}
+  }
+
+  async function fetchLatestTelemetryForAllBuoys() {
+    if (!S.sb || !S.ready || !buoys.length || navigator.onLine === false) return;
+    try {
+      var ids = buoys.map(function (b) { return b.id; });
+      var res = await S.sb.from('telemetry').select('*').in('buoy_id', ids)
+        .order('device_ts', { ascending: false, nullsFirst: false })
+        .order('created_at', { ascending: false }).limit(500);
+      if (res.error || !Array.isArray(res.data)) return;
+      if (S.cacheTelemetryBatchLocally && res.data.length) {
+        S.cacheTelemetryBatchLocally(res.data, true);
+      }
+      var seen = {};
+      res.data.forEach(function (r) {
+        if (seen[r.buoy_id]) return;
+        seen[r.buoy_id] = true;
+        applyTelemetryRecord(r, { alreadyOnServer: true, silent: true, skipIdb: true });
+      });
+    } catch (e) {}
+  }
+
+  async function syncBuoyStatesFromBackend() {
+    if (!S.sb || !S.ready || !currentUser || !buoys.length || navigator.onLine === false) return;
+    try {
+      var ownerId = currentUser.role === 'host' ? currentUser.uid : currentUser.hostUid;
+      var res = await S.sb.from('buoys').select('id,name,location_name,meta,pair_status,pair_error,relay_phone,sim_number').eq('owner_id', ownerId);
+      if (!res.error && Array.isArray(res.data)) res.data.forEach(applyBuoyRowState);
+    } catch (e) {}
+  }
+
+  async function loadRelayKey() {
+    if (role !== 'host' || !S.sb || !S.ready || navigator.onLine === false) return;
+    try {
+      var res = await S.sb.rpc('get_my_relay_key');
+      if (!res.error && typeof res.data === 'string' && res.data) {
+        relayKeyValue = res.data;
+        if (S.setRelayKeyCached) S.setRelayKeyCached(relayKeyValue);
+        if ($('smsRelayKeyTxt')) $('smsRelayKeyTxt').textContent = relayKeyValue;
+      }
+    } catch (e) {}
+  }
+
+  async function startGuestSession(name, mobile, referral) {
+    if (!S.sb || !S.ready) return;
+    try {
+      var r = await S.sb.rpc('guest_session_start', {
+        p_mobile: mobile, p_referral: referral, p_name: name, p_user_agent: (navigator.userAgent || '').slice(0, 200)
+      });
+      if (!r.error && r.data) {
+        guestSessionId = r.data;
+        clearInterval(guestPingTimer);
+        guestPingTimer = setInterval(function () { if (guestSessionId && S.sb) S.sb.rpc('guest_session_ping', { p_id: guestSessionId }); }, 60000);
+      }
+    } catch (e) {}
+  }
+
+  window.loadGuestSessions = async function (showToast) {
+    if (role !== 'host' || !S.sb || !S.ready || navigator.onLine === false) return;
+    try {
+      var res = await S.sb.from('guest_sessions').select('*').order('login_at', { ascending: false }).limit(500);
+      if (res.error || !Array.isArray(res.data)) return;
+      guestLog = res.data;
+      renderGuestTable();
+      persistBuoySnapshot();
+      if (showToast) toastKey('guestsRefreshed', 'info');
+    } catch (e) {}
+  };
+
+  async function saveBuoyMeta(b, colPatch) {
+    if (!b) return;
+    b.meta = b.meta || {};
+    b.meta._metaTs = Date.now();
+    persistBuoySnapshot();
+    if (connMode === 'sms' && smsReceiver === 'proxy' && S.normalizeReceiverBase) {
+      try {
+        var pxBase = S.normalizeReceiverBase(localServerUrl);
+        if (pxBase) {
+          var pxUrl = pxBase + '/api/buoy-update';
+          var tk = (new URLSearchParams(location.search || '').get('k')) || (window.__RAYKA_LOCAL && (window.__RAYKA_LOCAL.k || window.__RAYKA_LOCAL.token)) || '';
+          if (tk) pxUrl += '?k=' + encodeURIComponent(tk);
+          fetch(pxUrl, {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, tk ? { 'X-Local-Token': tk } : {}),
+            body: JSON.stringify(Object.assign({ buoy_id: b.id, meta: b.meta }, colPatch || {}))
+          }).catch(function () {});
+        }
+      } catch (e) {}
+    }
+    if (S.sb && S.ready && role === 'host' && connMode === 'online' && navigator.onLine !== false) {
+      try {
+        var upd = Object.assign({ meta: b.meta }, colPatch || {});
+        var r = await S.sb.from('buoys').update(upd).eq('id', b.id);
+        if (!r.error) return;
+      } catch (e) {}
+    }
+    if (S.markBuoyDirty && role === 'host') S.markBuoyDirty(b.id, colPatch || {}, b.meta);
+  }
+
+  function enterApp(r) {
+    role = (currentUser && currentUser.role) || r || role || 'host';
+    $('authScreen').classList.add('hidden');
+    $('appShell').style.display = 'block';
+    startOceanAuto();
+    var isHost = role === 'host';
+    $('userRoleBadge').textContent = T(isHost ? 'roleHostLabel' : 'roleGuestLabel');
+    $('userRoleBadge').classList.toggle('guest', !isHost);
+    [].forEach.call(document.querySelectorAll('[data-host-only="1"]'), function (el) { el.style.display = isHost ? '' : 'none'; });
+    if ($('sysTabGuestsBtn')) $('sysTabGuestsBtn').style.display = isHost ? '' : 'none';
+    $('ctlLockBadge').style.display = isHost ? 'none' : '';
+    if ($('refCodeTxt')) $('refCodeTxt').textContent = (currentUser && currentUser.referralCode) || '—';
+    if ($('smsRelayKeyTxt')) $('smsRelayKeyTxt').textContent = relayKeyValue || '—';
+
+    showSection('recent-data');
+    setConnMode(connMode);
+    initLiveMap();
+    applyBuoy(activeBuoyId);
+    renderFleet();
+    renderSupport();
+    renderGuestTable();
+    renderSmsLists();
+    updateFanUI();
+    updWifiSms();
+    if (window.renderPermissionsList) window.renderPermissionsList();
+    if (liveMap) setTimeout(function () { liveMap.invalidateSize(); focusLiveBuoy(curB()); }, 80);
+    if (!window.SAYRA_MAP && window.__sayraEnsure) {
+      window.__sayraEnsure('map').then(function () { try { window.dispatchEvent(new Event('sayra-map-ready')); } catch (e) {} }).catch(function () {});
+    }
+    lastClkSec = -1; tickClk(true);
+    try { localStorage.removeItem('sx_off_logged_out'); } catch (e) {}
+
+    if (window.SayraImuHorizon) {
+      window.SayraImuHorizon.setActive(curSection === 'recent-data');
+      window.SayraImuHorizon.redrawNow();
+    }
+
+    if (S.sb && S.ready && navigator.onLine !== false && !(window.__RAYKA_LOCAL)) {
+      if (isHost) {
+        loadRelayKey();
+        if (S.SecurityService) S.SecurityService.syncFromServer(false, currentUser && currentUser.uid);
+        startAlertWatch();
+        if ('Notification' in window && Notification.permission === 'granted' && S.ensurePushSubscription) {
+          S.ensurePushSubscription(false, role).then(updatePushStatusText);
+        }
+      }
+      Promise.resolve(S.syncAllToCloud ? S.syncAllToCloud({ connMode: connMode, role: role }) : null)
+        .then(function () { return loadFleetFromServer(); })
+        .then(function () { return fetchLatestTelemetryForAllBuoys(); })
+        .then(function () { return isHost ? loadGuestSessions(false) : null; });
+    }
+    toast(lang === 'en' ? (isHost ? 'Signed in as Host' : 'Signed in as Guest') : lang === 'ar' ? (isHost ? 'تم الدخول كمضيف' : 'تم الدخول كضيف') : (isHost ? 'با دسترسی میزبان وارد شدید' : 'با دسترسی مهمان وارد شدید'), 'info');
+  }
+  window.demoEnter = enterApp;
+
+  window.appLogout = async function () {
+    dr(false);
+    lockAllSensitive();
+    clearInterval(onlinePollTimer); onlinePollTimer = null;
+    clearInterval(localPollTimer); localPollTimer = null;
+    clearInterval(alertPollTimer); alertPollTimer = null;
+    clearInterval(pairPollTimer); pairPollTimer = null;
+    clearInterval(gsTimer); gsTimer = null;
+    clearBuoyRoute(); liveInitialFocusDone = false;
+    if (window.SayraImuHorizon) {
+      window.SayraImuHorizon.stopImuPoll();
+      window.SayraImuHorizon.setActive(false);
+    }
+    if (S.unsubscribeRealtime) S.unsubscribeRealtime();
+    stopSirenLoop();
+    try { if (S.removeThisDevicePush) await Promise.race([S.removeThisDevicePush(), new Promise(function (r) { setTimeout(r, 1200); })]); } catch (e) {}
+    if (guestSessionId && S.sb) {
+      var sid = guestSessionId; guestSessionId = null; clearInterval(guestPingTimer);
+      try { await Promise.race([S.sb.rpc('guest_session_end', { p_id: sid }), new Promise(function (r) { setTimeout(r, 1200); })]); } catch (e) {}
+    }
+    if (S.sb) try { await S.sb.auth.signOut(); } catch (e) {}
+    try { localStorage.setItem('sx_off_logged_out', '1'); } catch (e) {}
+    try { if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + (location.search || '')); } catch (e) {}
+    currentUser = null;
+    $('appShell').style.display = 'none';
+    $('authScreen').classList.remove('hidden');
+    if (window.renderSavedLogins) window.renderSavedLogins();
+    syncSmsFab();
+  };
+  window.demoLogout = window.appLogout;
+
+ 
