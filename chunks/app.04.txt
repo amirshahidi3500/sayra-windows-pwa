@@ -1,4 +1,83 @@
- setConnMode(connMode);
+   if (!res.error && typeof res.data === 'string' && res.data) {
+        relayKeyValue = res.data;
+        if (S.setRelayKeyCached) S.setRelayKeyCached(relayKeyValue);
+        if ($('smsRelayKeyTxt')) $('smsRelayKeyTxt').textContent = relayKeyValue;
+      }
+    } catch (e) {}
+  }
+
+  async function startGuestSession(name, mobile, referral) {
+    if (!S.sb || !S.ready) return;
+    try {
+      var r = await S.sb.rpc('guest_session_start', {
+        p_mobile: mobile, p_referral: referral, p_name: name, p_user_agent: (navigator.userAgent || '').slice(0, 200)
+      });
+      if (!r.error && r.data) {
+        guestSessionId = r.data;
+        clearInterval(guestPingTimer);
+        guestPingTimer = setInterval(function () { if (guestSessionId && S.sb) S.sb.rpc('guest_session_ping', { p_id: guestSessionId }); }, 60000);
+      }
+    } catch (e) {}
+  }
+
+  window.loadGuestSessions = async function (showToast) {
+    if (role !== 'host' || !S.sb || !S.ready || navigator.onLine === false) return;
+    try {
+      var res = await S.sb.from('guest_sessions').select('*').order('login_at', { ascending: false }).limit(500);
+      if (res.error || !Array.isArray(res.data)) return;
+      guestLog = res.data;
+      renderGuestTable();
+      persistBuoySnapshot();
+      if (showToast) toastKey('guestsRefreshed', 'info');
+    } catch (e) {}
+  };
+
+  async function saveBuoyMeta(b, colPatch) {
+    if (!b) return;
+    b.meta = b.meta || {};
+    b.meta._metaTs = Date.now();
+    persistBuoySnapshot();
+    if (connMode === 'sms' && smsReceiver === 'proxy' && S.normalizeReceiverBase) {
+      try {
+        var pxBase = S.normalizeReceiverBase(localServerUrl);
+        if (pxBase) {
+          var pxUrl = pxBase + '/api/buoy-update';
+          var tk = (new URLSearchParams(location.search || '').get('k')) || (window.__RAYKA_LOCAL && (window.__RAYKA_LOCAL.k || window.__RAYKA_LOCAL.token)) || '';
+          if (tk) pxUrl += '?k=' + encodeURIComponent(tk);
+          fetch(pxUrl, {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, tk ? { 'X-Local-Token': tk } : {}),
+            body: JSON.stringify(Object.assign({ buoy_id: b.id, meta: b.meta }, colPatch || {}))
+          }).catch(function () {});
+        }
+      } catch (e) {}
+    }
+    if (S.sb && S.ready && role === 'host' && connMode === 'online' && navigator.onLine !== false) {
+      try {
+        var upd = Object.assign({ meta: b.meta }, colPatch || {});
+        var r = await S.sb.from('buoys').update(upd).eq('id', b.id);
+        if (!r.error) return;
+      } catch (e) {}
+    }
+    if (S.markBuoyDirty && role === 'host') S.markBuoyDirty(b.id, colPatch || {}, b.meta);
+  }
+
+  function enterApp(r) {
+    role = (currentUser && currentUser.role) || r || role || 'host';
+    $('authScreen').classList.add('hidden');
+    $('appShell').style.display = 'block';
+    startOceanAuto();
+    var isHost = role === 'host';
+    $('userRoleBadge').textContent = T(isHost ? 'roleHostLabel' : 'roleGuestLabel');
+    $('userRoleBadge').classList.toggle('guest', !isHost);
+    [].forEach.call(document.querySelectorAll('[data-host-only="1"]'), function (el) { el.style.display = isHost ? '' : 'none'; });
+    if ($('sysTabGuestsBtn')) $('sysTabGuestsBtn').style.display = isHost ? '' : 'none';
+    $('ctlLockBadge').style.display = isHost ? 'none' : '';
+    if ($('refCodeTxt')) $('refCodeTxt').textContent = (currentUser && currentUser.referralCode) || '—';
+    if ($('smsRelayKeyTxt')) $('smsRelayKeyTxt').textContent = relayKeyValue || '—';
+
+    showSection('recent-data');
+    setConnMode(connMode);
     initLiveMap();
     applyBuoy(activeBuoyId);
     renderFleet();
@@ -137,17 +216,11 @@
           var targetRow = Object.assign({}, snap.buoy);
           var targetTel = snap.live ? Object.assign({}, snap.live) : null;
           var matched = buoys.find(function (x) { return x.id === targetRow.id; });
-          if (!matched && !snap.paired && buoys.length) {
-            var fb = curB();
-            if (fb) {
-              targetRow.id = fb.id;
-              targetRow.name = fb.name || targetRow.name;
-              if (targetTel) targetTel.buoy_id = fb.id;
-              matched = fb;
-            }
-          }
           if (!matched) {
-            buoys.push(makeEmptyBuoy(targetRow));
+            targetRow._localEsp = true;
+            var espB = makeEmptyBuoy(targetRow);
+            espB._localEsp = true;
+            buoys.push(espB);
             applyBuoyRowState(targetRow, { forceEsp: true, skipFocus: false });
             activeBuoyId = targetRow.id; pendingBuoyId = targetRow.id; detailBuoyId = targetRow.id;
             renderFleet();
@@ -217,23 +290,36 @@
     stopOnlinePipeline();
     stopLocalPolling();
     if (connMode === 'online') {
+      var expectedOwner = currentUser ? (currentUser.role === 'host' ? currentUser.uid : currentUser.hostUid) : '';
       if (S.subscribeRealtime && S.ready && navigator.onLine !== false && !(window.__RAYKA_LOCAL)) {
-        S.subscribeRealtime(currentUser && currentUser.uid, {
+        S.subscribeRealtime(expectedOwner || (currentUser && currentUser.uid), {
           isHost: role === 'host',
           onTelemetry: function (row) { applyTelemetryRecord(row, { alreadyOnServer: true }); },
           onBuoy: function (row) {
             if (!row || !row.id) return;
-            if (!buoys.some(function (x) { return x.id === row.id; })) {
+            if (expectedOwner && row.owner_id && row.owner_id !== expectedOwner) return;
+            clearBuoyDeletedTs(row.id);
+            var isNewB = !buoys.some(function (x) { return x.id === row.id; });
+            if (isNewB) {
               buoys.push(makeEmptyBuoy(row));
               if (!activeBuoyId) activeBuoyId = row.id;
             }
-            applyBuoyRowState(row);
+            applyBuoyRowState(row, { skipFocus: !isNewB });
+            if (isNewB) {
+              if (curSection === 'buoy-settings') loadBuoySettingsForm(true);
+              fetchLatestTelemetryForAllBuoys();
+            }
           },
           onBuoyDelete: function (oldRow) {
             if (!oldRow || !oldRow.id) return;
+            markBuoyDeletedTs(oldRow.id, Date.now());
             if (S.purgeBuoyIdb) S.purgeBuoyIdb(oldRow.id);
             buoys = buoys.filter(function (x) { return x.id !== oldRow.id; });
-            if (activeBuoyId === oldRow.id) applyBuoy(buoys[0] ? buoys[0].id : null);
+            if (!buoys.some(function (x) { return x.id === activeBuoyId; })) activeBuoyId = buoys[0] ? buoys[0].id : null;
+            if (!buoys.some(function (x) { return x.id === pendingBuoyId; })) pendingBuoyId = activeBuoyId;
+            if (!buoys.some(function (x) { return x.id === detailBuoyId; })) detailBuoyId = activeBuoyId;
+            applyBuoy(activeBuoyId, { skipFocus: true });
+            if (curSection === 'buoy-settings') loadBuoySettingsForm(true);
             persistBuoySnapshot();
             renderFleet();
           },
@@ -242,16 +328,20 @@
           onAlert: function () { fetchAlerts(); }
         });
       }
+      var onlinePollTick = 0;
       onlinePollTimer = setInterval(async function () {
         if (connMode !== 'online' || document.hidden || navigator.onLine === false) return;
         if (S.checkCloudReachable) {
-          var reach = await S.checkCloudReachable(2200);
+          var reach = await S.checkCloudReachable(1800);
           if (!reach) { updateCloudStatusBar(false); return; }
         }
+        onlinePollTick++;
         syncBuoyStatesFromBackend();
-        fetchLatestTelemetryForAllBuoys();
-        if (role === 'host' && S.syncAllToCloud) S.syncAllToCloud({ connMode: connMode, role: role });
-      }, 15000);
+        if (onlinePollTick % 3 === 1) {
+          fetchLatestTelemetryForAllBuoys();
+          if (role === 'host' && S.syncAllToCloud) S.syncAllToCloud({ connMode: connMode, role: role });
+        }
+      }, 4000);
     } else if (connMode === 'esp' || (connMode === 'sms' && smsReceiver === 'proxy')) {
       pollLocalNetwork();
       localPollTimer = setInterval(pollLocalNetwork, connMode === 'esp' ? 350 : 2500);
@@ -561,10 +651,18 @@
     $('rbi').style.width = (b.rh != null ? Math.min(100, Math.max(0, b.rh)) : 0) + '%';
     $('tbo').style.width = (b.to != null ? Math.min(100, Math.max(0, b.to / 45 * 100)) : 0) + '%';
 
-    // Controls + Master Buoy Power Off Lock
+    // Controls + Master Buoy Power Off Lock (strictly isolated per buoy)
     ['sp', 'sr', 'sd', 'swf'].forEach(function (k) {
-      var btn = $(k), on = !!(b.sw && b.sw[k]);
-      if (btn) { btn.classList.toggle('on', on); btn.closest('.sr').classList.toggle('is-on', on); }
+      var btn = $(k), on = !!(b.sw && b.sw[k]), pend = isSwitchPending(b.id, k);
+      var queued = batchQ.some(function (q) { return q.k === k && (!q.buoyId || q.buoyId === b.id); });
+      var pel = $(PEND_IDS[k]), bar = $('bar-' + k);
+      if (pel) pel.classList.toggle('s', pend);
+      if (bar) bar.classList.toggle('run', pend);
+      if (btn) {
+        btn.classList.toggle('on', on);
+        btn.classList.toggle('q', queued && !pend);
+        if (btn.closest('.sr')) btn.closest('.sr').classList.toggle('is-on', on);
+      }
     });
     syncCommandLockState();
     $('qb').innerHTML = I('an', 15) + '<span>' + esc(bName(b)) + '</span>';
@@ -579,10 +677,10 @@
   function syncCommandLockState() {
     var b = curB(), isHost = role === 'host', poweredOn = !!(b && b.sw && b.sw.sp);
     var allowCmds = !!b && isHost && poweredOn;
-    if ($('sp')) $('sp').disabled = !b || !isHost;
+    if ($('sp')) $('sp').disabled = !b || !isHost || isSwitchPending(b && b.id, 'sp');
     ['sr', 'sd', 'swf', 'btnTelem'].forEach(function (id) {
       var el = $(id); if (!el) return;
-      el.disabled = !allowCmds;
+      el.disabled = !allowCmds || (id !== 'btnTelem' && isSwitchPending(b && b.id, id));
       var row = el.closest('.sr');
       if (row) row.classList.toggle('cmd-off', !allowCmds);
     });
@@ -598,72 +696,4 @@
   function tileProviders() {
     var hl = lang === 'en' ? 'en' : (lang === 'ar' ? 'ar' : 'fa');
     return [
-      { url: 'https://mt{s}.google.com/vt/lyrs=m&hl=' + hl + '&x={x}&y={y}&z={z}', opt: { subdomains: '0123', maxZoom: 20, maxNativeZoom: 19, attribution: '© Google Maps' } },
-      { url: 'https://{s}.tile.openstreetmap.de/{z}/{x}/{y}.png', opt: { subdomains: 'abc', maxZoom: 20, maxNativeZoom: 18, attribution: '© OpenStreetMap DE' } },
-      { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', opt: { subdomains: 'abc', maxZoom: 20, maxNativeZoom: 18, attribution: '© OpenStreetMap' } },
-      { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', opt: { maxZoom: 20, maxNativeZoom: 18, attribution: '© Esri' } }
-    ];
-  }
-  function createResilientTileLayer(map) {
-    var list = tileProviders(), idx = 0, errCnt = 0, okSeen = false;
-    var tl = L.tileLayer(list[0].url, list[0].opt).addTo(map);
-    tl.on('tileload', function () { okSeen = true; errCnt = 0; });
-    tl.on('tileerror', function () {
-      errCnt++;
-      if ((errCnt >= 3 && !okSeen) || errCnt >= 8) {
-        if (idx + 1 < list.length) {
-          idx++; errCnt = 0; okSeen = false;
-          var nxt = list[idx];
-          if (nxt.opt) {
-            if (nxt.opt.subdomains) tl.options.subdomains = nxt.opt.subdomains;
-            if (nxt.opt.maxNativeZoom) tl.options.maxNativeZoom = nxt.opt.maxNativeZoom;
-            if (nxt.opt.maxZoom) tl.options.maxZoom = nxt.opt.maxZoom;
-          }
-          tl.setUrl(nxt.url);
-        }
-      }
-    });
-    tl.refreshTheme = function () {
-      list = tileProviders(); idx = 0; errCnt = 0; okSeen = false;
-      if (list[0].opt && list[0].opt.subdomains) tl.options.subdomains = list[0].opt.subdomains;
-      tl.setUrl(list[0].url);
-    };
-    return tl;
-  }
-  function initLiveMap() {
-    if (liveMap || typeof L === 'undefined') return;
-    liveMap = L.map('gpsMap', { scrollWheelZoom: false, maxZoom: 20, minZoom: 3 }).setView([27.8, 54.0], 6);
-    liveTile = createResilientTileLayer(liveMap);
-    updateLiveMarkers();
-  }
-  function popupHtml(b) {
-    var hasBat = b.vbat != null && isFinite(Number(b.vbat));
-    var soc = hasBat ? (b.soc != null ? b.soc : S.estimateSocFromVoltage(b.vbat)) : null;
-    var col = socToColor(soc != null ? soc : 0);
-    var stKey = b.pairStatus === 'pending_buoy' ? 'stPendingBuoy' : b.pairStatus === 'pending_host' ? 'stPendingHost' : (b.hasData ? 'stHasData' : 'stConnected');
-    var hasImu = b.roll != null || b.pitch != null;
-    var imuTxt = hasImu ? ((b.roll != null ? F(b.roll, 0) + '°' : '—') + ' / ' + (b.pitch != null ? F(b.pitch, 0) + '°' : '—')) : '—';
-    var coordsTxt = (isFinite(Number(b.lat)) && isFinite(Number(b.lon))) ? (Number(b.lat).toFixed(4) + ', ' + Number(b.lon).toFixed(4)) : '—';
-    return '<div class="sx-pop">' +
-      '<div class="sx-pop-head"><span>' + esc(bPlace(b)) + '</span><span class="pill-badge" style="--c:' + col + ';padding:1px 7px;font-size:.58rem">' + esc(T(stKey)) + '</span></div>' +
-      '<div class="sx-pop-title">' +
-        '<span class="sx-pop-dot" style="background:' + col + '">' + I('an', 14) + '</span>' +
-        '<div><div style="font-weight:800;font-size:.82rem">' + esc(bName(b)) + '</div><div class="ltr" style="font-size:.62rem;color:var(--mu)">' + esc(b.id) + '</div></div>' +
-      '</div>' +
-      '<div class="sx-pop-grid">' +
-        '<div class="sx-pop-tile"><small>' + T('batTitle') + '</small><b>' + (hasBat ? (F(b.vbat, 2) + ' V · ' + F(soc) + (lang === 'en' ? '%' : '٪')) : '—') + '</b></div>' +
-        '<div class="sx-pop-tile"><small>' + T('tempInTitle') + '</small><b>' + (b.ti != null ? (F(b.ti, 1) + ' °C') : '—') + (b.rh != null ? (' · ' + F(b.rh) + '%') : '') + '</b></div>' +
-        '<div class="sx-pop-tile"><small>' + T('tempOutLbl') + '</small><b>' + (b.to != null ? (F(b.to, 1) + ' °C') : '—') + '</b></div>' +
-        '<div class="sx-pop-tile"><small>GSM · GPS</small><b>' + (b.rssi != null ? (b.rssi + ' dBm') : '—') + ' · ' + (b.gps && b.sat ? F(b.sat) : '—') + '</b></div>' +
-        '<div class="sx-pop-tile"><small>' + T('missionTitle') + '</small><b>' + F(calcMissionDay(b.msStart, b.msEnd)) + ' ' + T('of14Days') + '</b></div>' +
-        '<div class="sx-pop-tile"><small>MPU R / P</small><b class="ltr">' + imuTxt + '</b></div>' +
-        '<div class="sx-pop-tile" style="grid-column:1/-1"><small>GPS</small><b class="ltr">' + coordsTxt + '</b></div>' +
-      '</div>' +
-      '<div class="sx-pop-actions">' +
-        '<button type="button" class="sx-pop-more" onclick="openBuoyDetail(\'' + esc(b.id) + '\')">' + I('info', 13) + ' <span>' + esc(T('moreInfo')) + '</span></button>' +
-        '<button type="button" class="sx-pop-route' + (routedBuoys[b.id] ? ' on' : '') + '" onclick="routeToBuoy(\'' + esc(b.id) + '\')">' + I('map', 13) + ' <span>' + esc(T(routedBuoys[b.id] ? 'routeActiveBtn' : 'routeBtn')) + '</span></button>' +
-      '</div></div>';
-  }
-  function updateLiveMarkers() {
-    if (!liveMap) return;
-    Object.keys(liveMarkers).forEach(function (id) 
+      { url: 'https://mt{s}.google.com/vt/lyrs=m&hl=' + hl + '&x={x}&y={y}&z={z}', opt: { subdomain

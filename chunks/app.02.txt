@@ -260,6 +260,39 @@
     persistBuoySnapshot();
   }
 
+  var pendingSwitchByBuoy = {};
+  var pendingRelayByBuoy = {};
+  function isSwitchPending(bid, k) { return !!(bid && pendingSwitchByBuoy[bid] && pendingSwitchByBuoy[bid][k]); }
+  function setSwitchPending(bid, k, on) {
+    if (!bid || !k) return;
+    if (!pendingSwitchByBuoy[bid]) pendingSwitchByBuoy[bid] = {};
+    if (on) pendingSwitchByBuoy[bid][k] = true;
+    else delete pendingSwitchByBuoy[bid][k];
+  }
+  function uniqPhonesList(list) {
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (raw) {
+      var c = S.cleanPhone ? S.cleanPhone(raw) : String(raw || '').trim();
+      if (!c || c.length < 10) return;
+      var dup = out.some(function (x) { return S.samePhone ? S.samePhone(x, c) : (x === c); });
+      if (!dup) out.push(c);
+    });
+    return out;
+  }
+  var deletedBuoyTombstones = (function () {
+    try { return JSON.parse(localStorage.getItem('rayka_deleted_buoys_v1') || '{}') || {}; } catch (e) { return {}; }
+  })();
+  function markBuoyDeletedTs(id, ts) {
+    if (!id) return;
+    deletedBuoyTombstones[id] = Math.max(Number(deletedBuoyTombstones[id] || 0), Number(ts || Date.now()));
+    try { localStorage.setItem('rayka_deleted_buoys_v1', JSON.stringify(deletedBuoyTombstones)); } catch (e) {}
+  }
+  function clearBuoyDeletedTs(id) {
+    if (!id || !deletedBuoyTombstones[id]) return;
+    delete deletedBuoyTombstones[id];
+    try { localStorage.setItem('rayka_deleted_buoys_v1', JSON.stringify(deletedBuoyTombstones)); } catch (e) {}
+  }
+
   /* Battery Color Progression (0%: Black -> Red -> Orange -> Yellow -> Green: 100%) */
   function socToColor(soc) {
     if (soc === null || soc === undefined || Number.isNaN(Number(soc))) return '#64748b';
@@ -539,32 +572,4 @@
       if (r.error) {
         var m = String(r.error.message || '').toLowerCase();
         var isSmtp = (r.error.status >= 500) || /535|smtp|badcredentials|unexpected_failure|sending.*email/i.test(m);
-        showAuthError(isSmtp ? T('errSmtpFailed') : (r.error.status === 429 || m.indexOf('rate') >= 0 || m.indexOf('seconds') >= 0) ? T('errRateLimit') : T('errNet'));
-        return;
-      }
-      $('signupStep1').style.display = 'none';
-      $('signupStep2').style.display = 'flex';
-      toastKey('codeResent', 'info');
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  };
-
-  window.confirmActivation = async function () {
-    hideAuthError();
-    var code = S.normDigits(($('suCode') && $('suCode').value) || '').trim().replace(/\s+/g, '');
-    if (!pendingSignup || !code) { showAuthError(T('errWrongCode')); return; }
-    var btn = $('btnConfirmSignup'); if (btn) btn.disabled = true;
-    try {
-      var v = await S.sb.auth.verifyOtp({ email: pendingSignup.email, token: code, type: 'email' });
-      if (v.error || !v.data || !v.data.user) { showAuthError(T('errWrongCode')); return; }
-      var uid = v.data.user.id;
-      var ex = await S.sb.from('hosts').select('id').eq('id', uid).maybeSingle();
-      if (ex.data) {
-        await S.sb.auth.signOut();
-        pendingSignup = null; backSignup1();
-        showAuthError(lang === 'en' ? 'This email is already registered.' : 'این ایمیل قبلاً ثبت‌نام شده است.');
-        return;
-      }
-      var pwRes = await S.sb.auth.updateUser({ password: pendingSignup.password });
-      var samePw = pwRes.error && (pwRes.error.code === 'same_password' || /different from the old/i.test(pwRes.error.message ||
+        

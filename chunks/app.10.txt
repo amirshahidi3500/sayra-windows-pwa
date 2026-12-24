@@ -1,4 +1,206 @@
-uteNoGps'), 'err'); window.renderPermissionsList(); },
+class="btn btn-sm" style="margin:4px auto 0" data-copy="' + esc(link) + '">' + esc(T('copyBtn')) + '</button>' : '') + '</div>';
+    };
+    var tot = shTotalSteps(), h = '<div class="gr"></div><h4 style="font-weight:800;margin-bottom:2px;text-align:center">' + esc(stx('title')) + '</h4><div class="sh-dots">';
+    for (var di = 1; di <= tot; di++) h += '<i class="' + (di <= shSt.step ? 'on' : '') + '"></i>';
+    h += '</div>';
+
+    if (shSt.step === 1) {
+      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s1')) + '</p><div class="sh-grid">' +
+        '<button type="button" class="sh-cd" data-sh="role:host"><div class="sh-an shx">' + ico('c3', 'shield', 24) + ico('c1', 'life', 22) + '</div><b>' + esc(stx('host')) + '</b><small>' + esc(stx('hostS')) + '</small></button>' +
+        '<button type="button" class="sh-cd" data-sh="role:guest"><div class="sh-an shx">' + ico('c2', 'user', 24) + ico('c1', 'eye', 22) + '</div><b>' + esc(stx('guest')) + '</b><small>' + esc(stx('guestS')) + '</small></button></div>';
+    } else if (shSt.step === 2) {
+      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s2')) + '</p><div class="sh-grid">' +
+        '<button type="button" class="sh-cd" data-sh="net:online"><div class="sh-an shx">' + ico('c1', 'phone', 22) + ico('c1 fl', 'wifi', 18) + ico('c2', 'cloud', 22) + '</div><b>' + esc(stx('online')) + '</b><small>' + esc(stx('onlineS')) + '</small></button>' +
+        '<button type="button" class="sh-cd" data-sh="net:offline"><div class="sh-an shx">' + ico('c3', 'phone', 22) + ico('c4', 'plane', 20) + ico('c3', 'ban', 20) + '</div><b>' + esc(stx('offline')) + '</b><small>' + esc(stx('offlineS')) + '</small></button></div>';
+    } else if (shSt.step === 3 && shSt.net === 'offline') {
+      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s3')) + '</p><div class="sh-grid">' +
+        '<button type="button" class="sh-cd" data-sh="dist:near"><div class="sh-an shx">' + ico('c3', 'life', 23) + ico('c1 fl', 'wifi', 18) + ico('c1', 'phone', 22) + '</div><b>' + esc(stx('near')) + '</b><small>' + esc(stx('nearS')) + '</small></button>' +
+        '<button type="button" class="sh-cd" data-sh="dist:far"><div class="sh-an shx">' + ico('c4', 'tw', 22) + ico('c3 fl', 'sms', 18) + ico('c2', 'phone', 22) + '</div><b>' + esc(stx('far')) + '</b><small>' + esc(stx('farS')) + '</small></button></div>';
+    } else if (shSt.step === 4 && shSt.net === 'offline' && shSt.dist === 'far') {
+      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s4')) + '</p><div class="sh-grid sh-grid-3">' +
+        '<button type="button" class="sh-cd" data-sh="far:phone"><div class="sh-an shx">' + ico('c1', 'phone', 20) + ico('c1 fl', 'wifi', 17) + ico('c2', 'phone', 20) + '</div><b>' + esc(stx('fphone')) + '</b><small>' + esc(stx('fphoneS')) + '</small></button>' +
+        '<button type="button" class="sh-cd" data-sh="far:self"><div class="sh-an shx">' + ico('c4', 'tw', 20) + ico('c3 fl', 'sms', 17) + ico('c2', 'sim', 20) + '</div><b>' + esc(stx('fself')) + '</b><small>' + esc(stx('fselfS')) + '</small></button>' +
+        '<button type="button" class="sh-cd" data-sh="far:none"><div class="sh-an shx">' + ico('c4', 'tw', 20) + ico('c3 fl', 'linkOff', 17) + ico('c2', 'phone', 20) + '</div><b>' + esc(stx('fnone')) + '</b><small>' + esc(stx('fnoneS')) + '</small></button></div>';
+    } else if (shSt.step === 5 && shSt.net === 'offline' && shSt.dist === 'far' && shSt.far === 'phone' && !shSt.who) {
+      h += '<p class="note-muted" style="text-align:center;margin-bottom:10px">' + esc(stx('s5')) + '</p><div class="sh-grid">' +
+        '<button type="button" class="sh-cd" data-sh="who:this"><div class="sh-an shx">' + ico('c2', 'phone', 22) + ico('c1 fl', 'wifi', 18) + ico('c1', 'user', 22) + '</div><b>' + esc(stx('wthis')) + '</b><small>' + esc(stx('wthisS')) + '</small></button>' +
+        '<button type="button" class="sh-cd" data-sh="who:other"><div class="sh-an shx">' + ico('c3', 'phone', 22) + ico('c4 fl', 'share', 18) + ico('c1', 'user', 22) + '</div><b>' + esc(stx('wother')) + '</b><small>' + esc(stx('wotherS')) + '</small></button></div>';
+    } else {
+      var ref = (currentUser && currentUser.referralCode) || ($('refCodeTxt') && $('refCodeTxt').textContent) || '';
+      var hm = (currentUser && currentUser.mobile) || '';
+      var baseUrl = 'https://sayra-buoy.amirsh00.ir/?role=' + shSt.role + (shSt.role === 'guest' && ref ? ('&hm=' + encodeURIComponent(hm) + '&ref=' + encodeURIComponent(ref)) : '');
+      var warnIos = '';
+      if (shSt.net === 'online') {
+        h += scene(ico('c1', 'phone', 22) + ico('c1 fl', 'wifi', 18) + ico('c2', 'cloud', 22) + ico('c3', 'life', 22)) +
+          '<p class="note-muted" style="text-align:center">' + esc(stx('qrHint')) + '</p>' +
+          '<div class="sh-qrs">' + qbox(baseUrl, '', baseUrl) + '</div>' +
+          stepsHtml(['onS1', 'onS2', 'onS3']) + '<div class="sh-st">' + esc(stx('onlineN')) + '</div>';
+      } else if (shSt.dist === 'near') {
+        var wifiStr = 'WIFI:T:WPA;S:SAYRA-Buoy;P:SAYRA-1405;;', appLocal = 'http://192.168.4.1/';
+        h += scene(ico('c3', 'life', 23) + ico('c1 fl', 'wifi', 18) + ico('c1', 'phone', 22)) +
+          '<p class="note-muted" style="text-align:center">' + esc(stx('qrHint')) + '</p>' +
+          '<div class="sh-qrs">' + qbox(wifiStr, stx('wifiQ'), 'SAYRA-Buoy / SAYRA-1405') + qbox(appLocal, stx('appQ'), appLocal) + '</div>' +
+          stepsHtml(['nrS1', 'nrS2', 'nrS3']) + '<div class="sh-st warn">' + esc(stx('nearN')) + '</div>' + warnIos;
+      } else if (shSt.far === 'phone' && shSt.who === 'other') {
+        h += scene(ico('c3', 'phone', 22) + ico('c4 fl', 'share', 18) + ico('c2', 'phone', 22)) +
+          stepsHtml(['hoS1', 'hoS2', 'hoS3']) + '<div class="sh-st warn">' + esc(stx('hoN')) + '</div>' + warnIos;
+      } else if (shSt.far === 'phone') {
+        var hotUrl = 'http://192.168.43.1:8787/?role=' + shSt.role;
+        h += scene(ico('c2', 'phone', 22) + ico('c1 fl', 'wifi', 18) + ico('c1', 'phone', 22)) +
+          '<p class="note-muted" style="text-align:center">' + esc(stx('qrHint')) + '</p>' +
+          '<div class="sh-qrs">' + qbox(hotUrl, '', hotUrl) + '</div>' +
+          stepsHtml(['hpS1', 'hpS2', 'hpS3']) + '<div class="sh-st">' + esc(stx('hostPhoneN')) + '</div>' + warnIos;
+      } else if (shSt.far === 'none') {
+        var gTxt = stx('guide');
+        h += scene(ico('c4', 'tw', 22) + ico('c3 fl', 'linkOff', 18) + ico('c2', 'phone', 22)) +
+          '<div class="sh-st warn">' + esc(stx('nnN')) + '<div class="ref-code" style="font-size:.76rem;margin:8px 0;direction:inherit">' + esc(gTxt) + '</div>' +
+          '<button type="button" class="btn btn-sm" data-copy="' + esc(gTxt) + '">' + esc(T('copyBtn')) + '</button></div>' + stepsHtml(['sfS1', 'sfS2', 'sfS3']);
+      } else {
+        var smsLink = baseUrl + '&mode=sms', gTxt2 = stx('guide');
+        h += scene(ico('c4', 'tw', 22) + ico('c3 fl', 'sms', 18) + ico('c2', 'sim', 22)) +
+          '<p class="note-muted" style="text-align:center">' + esc(stx('qrHint')) + '</p>' +
+          '<div class="sh-qrs">' + qbox(smsLink, stx('appQ'), smsLink) + '</div>' +
+          stepsHtml(['sfS1', 'sfS2', 'sfS3']) +
+          '<div class="sh-st warn">' + esc(stx('selfN')) + '<div class="ref-code" style="font-size:.76rem;margin:8px 0;direction:inherit">' + esc(gTxt2) + '</div>' +
+          '<button type="button" class="btn btn-sm" data-copy="' + esc(gTxt2) + '">' + esc(T('copyBtn')) + '</button></div>' + warnIos;
+      }
+    }
+    h += '<div style="display:flex;justify-content:space-between;margin-top:14px">' +
+      (shHist.length ? '<button type="button" class="btn btn-sm" id="shBackBtn">' + esc(T('backBtn')) + '</button>' : '<span></span>') +
+      '<button type="button" class="btn btn-sm" onclick="closeShareSheet()">' + esc(T('closeBtn')) + '</button></div>';
+    $('sxshPn').innerHTML = h;
+    [].forEach.call($('sxshPn').querySelectorAll('[data-sh]'), function (btn) {
+      btn.onclick = function () {
+        shHist.push(JSON.stringify(shSt));
+        var p = this.dataset.sh.split(':');
+        if (p[0] === 'role') { shSt.role = p[1]; shSt.step = 2; }
+        else if (p[0] === 'net') { shSt.net = p[1]; shSt.step = (p[1] === 'online') ? 5 : 3; }
+        else if (p[0] === 'dist') { shSt.dist = p[1]; shSt.step = (p[1] === 'near') ? 5 : 4; }
+        else if (p[0] === 'far') { shSt.far = p[1]; shSt.who = ''; shSt.step = p[1] === 'phone' ? 5 : 6; }
+        else if (p[0] === 'who') { shSt.who = p[1]; shSt.step = 6; }
+        renderShareSheet();
+      };
+    });
+    [].forEach.call($('sxshPn').querySelectorAll('[data-copy]'), function (btn) {
+      btn.onclick = function () { copyText(this.getAttribute('data-copy') || ''); toastKey('copied'); };
+    });
+    if ($('shBackBtn')) $('shBackBtn').onclick = function () {
+      if (shHist.length) { shSt = JSON.parse(shHist.pop()); renderShareSheet(); }
+    };
+  }
+
+  /* ---------------- Service Worker, Real iOS PWA Notifications & Alarm Loop ---------------- */
+  if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) {
+    navigator.serviceWorker.register('./sw.js').then(function () { updatePushStatusText(); }).catch(function () {});
+  }
+  function pushSupported() { return ('Notification' in window); }
+  function updatePushStatusText() {
+    var el = $('pushStatTxt'); if (!el) return;
+    if (!pushSupported()) { el.textContent = T('pushStatUnsup'); el.style.color = 'var(--am)'; return; }
+    var p = Notification.permission;
+    el.textContent = p === 'granted' ? T('pushStatOk') : p === 'denied' ? T('pushStatDenied') : T('pushStatDefault');
+    el.style.color = p === 'granted' ? 'var(--gr)' : 'var(--am)';
+  }
+  function fireOsNotification(title, body, tag) {
+    if (!pushSupported() || Notification.permission !== 'granted') return;
+    var opts = {
+      body: body || '',
+      tag: tag || 'rayka-alert',
+      renotify: true,
+      requireInteraction: true,
+      vibrate: [500, 200, 500, 200, 900],
+      icon: './icon-192.png',
+      badge: './icon-192.png'
+    };
+    var fallback = function () { try { new Notification(title, opts); } catch (e) {} };
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+      navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (reg && reg.showNotification) reg.showNotification(title, opts);
+        else if (navigator.serviceWorker.controller) {
+          navigator.serviceWorker.controller.postMessage({ type: 'SHOW_ALERT_NOTIF', title: title, body: body || '', tag: tag || 'rayka-alert' });
+        } else fallback();
+      }).catch(fallback);
+    } else fallback();
+  }
+  window.enablePushNotifications = async function () {
+    if (!pushSupported()) { toast(T('pushStatUnsup'), 'info'); updatePushStatusText(); return; }
+    var st = S.ensurePushSubscription ? await S.ensurePushSubscription(true, role) : 'error';
+    updatePushStatusText();
+    if (window.renderPermissionsList) window.renderPermissionsList();
+    if (st === 'ok') {
+      toastKey('pushOk');
+      fireOsNotification(T('appTitle'), T('pushStatOk'), 'rayka-test');
+    } else if (st === 'denied') {
+      toast(T('pushStatDenied'), 'err');
+    } else {
+      toast(T('pushStatDefault'), 'err');
+    }
+  };
+  updatePushStatusText();
+
+  /* Unified Permissions Center (#permRowsList in Main Settings) */
+  window.renderPermissionsList = async function () {
+    var box = $('permRowsList'); if (!box) return;
+    var permQuery = async function (name, defState) {
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          var q = await navigator.permissions.query({ name: name });
+          return q && q.state ? q.state : defState;
+        }
+      } catch (e) {}
+      return defState;
+    };
+    var notifSt = ('Notification' in window) ? Notification.permission : 'prompt';
+    var gpsSt = await permQuery('geolocation', 'prompt');
+    var camSt = await permQuery('camera', 'prompt');
+    var bgSt = 'prompt', smsSt = 'prompt', hasNat = !!(window.RaykaNative && typeof window.RaykaNative.relayStatus === 'function');
+    if (hasNat) {
+      try {
+        var rs = JSON.parse(window.RaykaNative.relayStatus() || '{}');
+        bgSt = rs.battery ? 'granted' : 'prompt';
+        smsSt = rs.permSms ? 'granted' : 'prompt';
+        if (rs.permNotif) notifSt = 'granted';
+      } catch (e) {}
+    } else {
+      var isStand = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || !!navigator.standalone;
+      bgSt = isStand ? 'granted' : 'prompt';
+    }
+    var badge = function (st) {
+      if (st === 'granted') return '<span class="perm-badge ok">' + esc(T('permOk')) + '</span>';
+      if (st === 'denied') return '<span class="perm-badge bad">' + esc(T('permDenied')) + '</span>';
+      return '<span class="perm-badge need">' + esc(T('permNeed')) + '</span>';
+    };
+    var rows = [
+      { k: 'notif', lbl: T('permNotifLbl'), st: notifSt },
+      { k: 'bg', lbl: T('permBgLbl'), st: bgSt },
+      { k: 'gps', lbl: T('permGpsLbl'), st: gpsSt },
+      { k: 'cam', lbl: T('permCamLbl'), st: camSt }
+    ];
+    if (hasNat) rows.push({ k: 'sms', lbl: T('permSmsLbl'), st: smsSt });
+    box.innerHTML = rows.map(function (r) {
+      return '<div class="perm-row">' +
+        '<div class="perm-info"><b>' + esc(r.lbl) + '</b><div>' + badge(r.st) + '</div></div>' +
+        '<button type="button" class="btn btn-sm" onclick="reqAppPerm(\'' + r.k + '\')">' + esc(T('permReqBtn')) + '</button>' +
+      '</div>';
+    }).join('');
+  };
+  window.reqAppPerm = async function (kind) {
+    if (kind === 'notif') {
+      if (window.RaykaNative && typeof window.RaykaNative.relayRequestPermissions === 'function') {
+        try { window.RaykaNative.relayRequestPermissions(); } catch (e) {}
+      }
+      if ('Notification' in window) await window.enablePushNotifications();
+    } else if (kind === 'bg') {
+      if (window.RaykaNative && typeof window.RaykaNative.relayBatterySettings === 'function') {
+        try { window.RaykaNative.relayBatterySettings(); } catch (e) {}
+      } else {
+        toast(T('pushNote'), 'info');
+      }
+    } else if (kind === 'gps') {
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          function () { toastKey('saved'); window.renderPermissionsList(); },
+          function () { toast(T('routeNoGps'), 'err'); window.renderPermissionsList(); },
           { enableHighAccuracy: true, timeout: 10000 }
         );
       }
@@ -233,11 +435,11 @@ uteNoGps'), 'err'); window.renderPermissionsList(); },
       });
       Object.keys(byBuoy).forEach(function (bid) {
         var grp = byBuoy[bid];
-        var tb = buoys.find(function (x) { return x.id === bid; }) || curB();
+        var tb = buoys.find(function (x) { return x.id === bid; });
         if (!tb) return;
         // Single queued command in Online mode runs unified SMS-first + server fallback; multiple commands open 1 compact SMS first then notify server fallback
         if (grp.length === 1 && grp[0].k && connMode === 'online') {
-          executeSwitchCmd(grp[0].k, grp[0].to);
+          executeSwitchCmd(grp[0].k, grp[0].to, tb.id);
           return;
         }
         if (grp.length === 1 && !grp[0].k && grp[0].kind && connMode === 'online') {
@@ -259,7 +461,7 @@ uteNoGps'), 'err'); window.renderPermissionsList(); },
             tb.meta = Object.assign({}, tb.meta || {}, mpKey);
           }
         });
-        applyBuoy(tb.id);
+        if (activeBuoyId) applyBuoy(activeBuoyId, { skipFocus: true });
         saveBuoyMeta(tb);
         var seq = S.newSeq ? S.newSeq() : String(Math.floor(10000 + Math.random() * 89999));
         var msg = 'RAYKA:SET,ID=' + tb.id + ',SEQ=' + seq + ',' + parts.join(',');
@@ -320,16 +522,18 @@ uteNoGps'), 'err'); window.renderPermissionsList(); },
     var b = curB(); if (!b) return;
     if (role !== 'host') { toastKey('hostOnlyErr', 'err'); return; }
     if (!b.sw.sp) { toast(T('buoyOffLockNote'), 'err'); return; }
-    var nextM = +btn.dataset.m;
+    var bid = b.id, nextM = +btn.dataset.m;
     if (b.fan.m === nextM) return;
     var onVal = nextM === 0 ? 0 : b.fan.on;
     var parts = ['FANM=' + nextM, 'FANA=' + b.fan.a, 'FANP=' + b.fan.p, 'FANL=' + b.fan.l, 'FANON=' + onVal];
-    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
+    var sms = 'RAYKA:SET,ID=' + bid + ',' + parts.join(',');
     dispatchCommandSms(T('fanTitle') + ' · ' + (nextM === 1 ? T('fanManual') : T('fanAuto')), sms, b, function () {
-      b.fan.m = nextM; if (nextM === 0) b.fan.on = 0;
-      b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) });
-      saveBuoyMeta(b);
-      updateFanUI(); tone(560, 0.12);
+      var cur = buoys.find(function (x) { return x.id === bid; }); if (!cur) return;
+      cur.fan.m = nextM; if (nextM === 0) cur.fan.on = 0;
+      cur.meta = Object.assign({}, cur.meta || {}, { fan: Object.assign({}, cur.fan) });
+      saveBuoyMeta(cur);
+      if (bid === activeBuoyId) updateFanUI();
+      tone(560, 0.12);
     }, null, 'fan', { m: nextM, a: b.fan.a, p: b.fan.p, l: b.fan.l, on: onVal }, parts);
   };
   $('fm').onclick = function (e) {
@@ -337,264 +541,13 @@ uteNoGps'), 'err'); window.renderPermissionsList(); },
     var b = curB(); if (!b) return;
     if (role !== 'host') { toastKey('hostOnlyErr', 'err'); return; }
     if (!b.sw.sp) { toast(T('buoyOffLockNote'), 'err'); return; }
-    var nextL = +l.dataset.l;
+    var bid = b.id, nextL = +l.dataset.l;
     if (!b.fan.on) {
       b.fan.m = 1; b.fan.l = nextL; updateFanUI(); tone(600, 0.12);
       return;
     }
     if (b.fan.l === nextL) return;
     var parts = ['FANM=1', 'FANA=' + b.fan.a, 'FANP=' + b.fan.p, 'FANL=' + nextL, 'FANON=1'];
-    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
+    var sms = 'RAYKA:SET,ID=' + bid + ',' + parts.join(',');
     dispatchCommandSms(T('fanTitle') + ' · ' + T('fanManual'), sms, b, function () {
-      b.fan.l = nextL; b.fan.m = 1;
-      b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) });
-      saveBuoyMeta(b);
-      updateFanUI(); tone(600, 0.12);
-    }, null, 'fan', { m: 1, a: b.fan.a, p: b.fan.p, l: nextL, on: 1 }, parts);
-  };
-  $('fpw').onclick = function () {
-    var b = curB(); if (!b) return;
-    if (role !== 'host') { toastKey('hostOnlyErr', 'err'); return; }
-    if (!b.sw.sp) { toast(T('buoyOffLockNote'), 'err'); return; }
-    var nextOn = b.fan.on ? 0 : 1;
-    var parts = ['FANM=1', 'FANA=' + b.fan.a, 'FANP=' + b.fan.p, 'FANL=' + b.fan.l, 'FANON=' + nextOn];
-    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
-    dispatchCommandSms(nextOn ? T('fanBtnOn') : T('fanBtnOff'), sms, b, function () {
-      b.fan.m = 1; b.fan.on = nextOn;
-      b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) });
-      saveBuoyMeta(b);
-      updateFanUI(); tone(nextOn ? 760 : 430, 0.18);
-    }, null, 'fan', { m: 1, a: b.fan.a, p: b.fan.p, l: b.fan.l, on: nextOn }, parts);
-  };
-  $('fas').onchange = function () {
-    var b = curB(); if (!b) return;
-    var self = this, prevA = b.fan.a, nextA = this.checked ? 1 : 0;
-    if (role !== 'host' || !b.sw.sp) { self.checked = !!prevA; toast(role !== 'host' ? T('hostOnlyErr') : T('buoyOffLockNote'), 'err'); return; }
-    var parts = ['FANM=' + b.fan.m, 'FANA=' + nextA, 'FANP=' + b.fan.p, 'FANL=' + b.fan.l, 'FANON=' + b.fan.on];
-    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
-    dispatchCommandSms(T('fanAutoSpd'), sms, b, function () {
-      b.fan.a = nextA; b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) }); saveBuoyMeta(b);
-      updateFanUI(); tone(520, 0.12);
-    }, function () {
-      self.checked = !!prevA;
-    }, 'fan', { m: b.fan.m, a: nextA, p: b.fan.p, l: b.fan.l, on: b.fan.on }, parts);
-  };
-  $('frg').oninput = function () {
-    var b = curB();
-    if (role !== 'host' || !(b && b.sw && b.sw.sp)) return;
-    this.style.setProperty('--v', this.value + '%');
-    $('fbig').textContent = F(this.value) + (lang === 'en' ? '%' : '٪');
-  };
-  $('frg').onchange = function () {
-    var b = curB(); if (!b) return;
-    var prevP = b.fan.p, nextP = +this.value;
-    if (role !== 'host' || !b.sw.sp) { this.value = prevP; return; }
-    if (nextP === prevP) return;
-    var parts = ['FANM=' + b.fan.m, 'FANA=' + b.fan.a, 'FANP=' + nextP, 'FANL=' + b.fan.l, 'FANON=' + b.fan.on];
-    var sms = 'RAYKA:SET,ID=' + b.id + ',' + parts.join(',');
-    dispatchCommandSms(T('fanTitle') + ' (' + F(nextP) + (lang === 'en' ? '%' : '٪') + ')', sms, b, function () {
-      b.fan.p = nextP; b.meta = Object.assign({}, b.meta || {}, { fan: Object.assign({}, b.fan) }); saveBuoyMeta(b);
-      updateFanUI(); tone(620, 0.12);
-    }, function () {
-      updateFanUI();
-    }, 'fan', { m: b.fan.m, a: b.fan.a, p: nextP, l: b.fan.l, on: b.fan.on }, parts);
-  };
-
-  /* Exact v4.6 Two-Layer Stereo Ocean Surf Synthesizer (buildOcean) */
-  function buildOcean(ctx, dest, volume) {
-    var sr = ctx.sampleRate, len = Math.floor(sr * 6), fade = Math.floor(sr * 0.5);
-    var buf = ctx.createBuffer(2, len, sr);
-    for (var ch = 0; ch < 2; ch++) {
-      var out = buf.getChannelData(ch);
-      var raw = new Float32Array(len + fade);
-      var b0 = 0, b1 = 0, b2 = 0;
-      for (var i = 0; i < len + fade; i++) {
-        var w = Math.random() * 2 - 1;
-        b0 = 0.99 * b0 + w * 0.05;
-        b1 = 0.96 * b1 + w * 0.09;
-        b2 = 0.70 * b2 + w * 0.25;
-        raw[i] = (b0 + b1 + b2 * 0.35) * 0.5;
-      }
-      for (var k = 0; k < fade; k++) {
-        var a = Math.sqrt(k / fade), bb = Math.sqrt(1 - k / fade);
-        out[k] = raw[k] * a + raw[len + k] * bb;
-      }
-      for (var j = fade; j < len; j++) out[j] = raw[j];
-    }
-    var master = ctx.createGain();
-    master.gain.setValueAtTime(0.0001, ctx.currentTime);
-    master.gain.exponentialRampToValueAtTime(Math.max(0.01, volume), ctx.currentTime + 3);
-    var comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.3;
-    var trim = ctx.createGain(); trim.gain.value = 0.7;
-    master.connect(comp).connect(trim).connect(dest);
-
-    var s1 = ctx.createBufferSource(); s1.buffer = buf; s1.loop = true;
-    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650; lp.Q.value = 0.7;
-    var swell = ctx.createGain(); swell.gain.value = 1.1;
-    s1.connect(lp).connect(swell).connect(master); s1.start();
-
-    var s2 = ctx.createBufferSource(); s2.buffer = buf; s2.loop = true;
-    var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2200; bp.Q.value = 0.5;
-    var foam = ctx.createGain(); foam.gain.value = 0.28;
-    s2.connect(bp).connect(foam).connect(master); s2.start(ctx.currentTime, 2.3);
-
-    var lfos = [];
-    [[0.085, 0.7, swell.gain, 0], [0.07, 280, lp.frequency, 1.3], [0.12, 0.2, foam.gain, 2.1]].forEach(function (cfg) {
-      var o = ctx.createOscillator(), g = ctx.createGain();
-      o.frequency.value = cfg[0]; g.gain.value = cfg[1];
-      o.connect(g).connect(cfg[2]);
-      o.start(ctx.currentTime + cfg[3]);
-      lfos.push(o);
-    });
-    return {
-      stop: function (fadeSec) {
-        var f = (fadeSec == null ? 0.6 : fadeSec), now = ctx.currentTime;
-        master.gain.cancelScheduledValues(now);
-        master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), now);
-        master.gain.exponentialRampToValueAtTime(0.0001, now + f);
-        setTimeout(function () {
-          [s1, s2].concat(lfos).forEach(function (n) { try { n.stop(); } catch (e) {} });
-        }, (f + 0.05) * 1000);
-      }
-    };
-  }
-
-  $('oc').onclick = function (e) {
-    if (e) e.stopPropagation();
-    var b = this;
-    if (oceanWantOn && (oct || !b.classList.contains('off'))) {
-      oceanWantOn = false;
-      if (oct) { try { oct.stop(0.6); } catch (err) {} oct = null; }
-      b.classList.add('off');
-      return;
-    }
-    oceanWantOn = true;
-    try {
-      au = au || new (window.AudioContext || window.webkitAudioContext)();
-      if (au.state === 'suspended') au.resume();
-      oct = buildOcean(au, au.destination, 0.085);
-      b.classList.remove('off');
-    } catch (err) {}
-  };
-  document.addEventListener('pointerdown', function onFirstGesture(e) {
-    if (e && e.target && e.target.closest && e.target.closest('#oc')) return;
-    startOceanAuto();
-    document.removeEventListener('pointerdown', onFirstGesture);
-  }, { passive: true });
-
-  [].forEach.call(document.querySelectorAll('.fan .nt'), function (n) {
-    var btn = document.createElement('button'); btn.className = 'hp'; btn.type = 'button'; btn.innerHTML = T('helpBtn');
-    btn.onclick = function () { n.classList.toggle('o'); };
-    n.parentNode.insertBefore(btn, n);
-  });
-
-  if ('IntersectionObserver' in window) {
-    var animIo = new IntersectionObserver(function (entries) {
-      entries.forEach(function (ent) { ent.target.classList.toggle('is-offscreen', !ent.isIntersecting); });
-    });
-    [].forEach.call(document.querySelectorAll('.g.c'), function (card) { animIo.observe(card); });
-  }
-
-  /* Zero-reflow cached hover glow (skip .mp map container; 1 rAF per move, 0 layout reads on move) */
-  var hoverCard = null, hoverRect = null, hoverRaf = 0, lastPx = 0, lastPy = 0;
-  document.addEventListener('pointerover', function (e) {
-    var c = e.target.closest && e.target.closest('.g:not(.mp)');
-    if (c !== hoverCard) { hoverCard = c; hoverRect = c ? c.getBoundingClientRect() : null; }
-  }, { passive: true });
-  document.addEventListener('pointermove', function (e) {
-    if (!hoverCard || !hoverRect) return;
-    lastPx = e.clientX; lastPy = e.clientY;
-    if (hoverRaf) return;
-    hoverRaf = requestAnimationFrame(function () {
-      hoverRaf = 0;
-      if (!hoverCard || !hoverRect) return;
-      hoverCard.style.setProperty('--mx', (lastPx - hoverRect.left) + 'px');
-      hoverCard.style.setProperty('--my', (lastPy - hoverRect.top) + 'px');
-    });
-  }, { passive: true });
-  var islEl = document.querySelector('.isl'), islScrolled = false;
-  addEventListener('scroll', function () {
-    var next = scrollY > 12;
-    if (islEl && next !== islScrolled) { islScrolled = next; islEl.classList.toggle('sc2', next); }
-  }, { passive: true });
-
-  function tickClk(force) {
-    if (themeMode === 'auto') {
-      var autoT = resolveClockTheme('auto');
-      if (autoT !== theme) {
-        syncThemeUI();
-        if (window.SayraImuHorizon) window.SayraImuHorizon.redrawNow();
-        if (liveTile && liveTile.refreshTheme) liveTile.refreshTheme();
-        if (detTileLayer && detTileLayer.refreshTheme) detTileLayer.refreshTheme();
-        if (curSection === 'buoy-detail') { seriesCache.key = ''; renderDetailAll(); }
-      }
-    }
-    if (!force && ($('appShell').style.display === 'none' || curSection !== 'recent-data')) return;
-    var sec = Math.floor(Date.now() / 1000);
-    if (!force && sec === lastClkSec) return;
-    lastClkSec = sec;
-    var d = new Date(), b = curB(), nxVal = '—';
-    if (b && b.intervalSec) {
-      var ivMs = Math.max(1000, b.intervalSec * 1000);
-      var rem = null;
-      if (b.nextSendMs && b.nextSendMs > 1700000000000) {
-        var diff = b.nextSendMs - Date.now();
-        rem = diff > 0 ? diff : (ivMs - ((-diff) % ivMs));
-      } else {
-        var baseMs = b.lastSentMs || b.lastTelTs || 0;
-        if (baseMs > 0) rem = ivMs - ((Date.now() - baseMs) % ivMs);
-      }
-      if (rem !== null) {
-        var h = Math.floor(rem / 3600000), m = Math.floor(rem % 3600000 / 60000), s = Math.floor(rem % 60000 / 1000);
-        var z = function (n) { return F(n).padStart(2, F(0)); };
-        nxVal = z(h) + ':' + z(m) + ':' + z(s);
-      }
-    }
-    if ($('nx') && nxVal !== lastNxTxt) { lastNxTxt = nxVal; $('nx').textContent = nxVal; }
-    var nowVal = d.toLocaleDateString(dateLocale()) + ' · ' + d.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    if ($('now') && nowVal !== lastNowTxt) { lastNowTxt = nowVal; $('now').textContent = nowVal; }
-  }
-
-  function handleUrlStartupParams() {
-    try {
-      var sp = new URLSearchParams(location.search || '');
-      var hm = sp.get('hm') || sp.get('mobile'), ref = sp.get('ref'), rParam = sp.get('role');
-      if (ref || rParam === 'guest') {
-        selectRole('guest');
-        if (hm && $('guestMobile')) $('guestMobile').value = hm;
-        if (ref && $('guestRef')) $('guestRef').value = ref;
-      }
-      var smsIn = sp.get('sms_in') || sp.get('sms');
-      if (smsIn) {
-        parseAndApplySayraSms(smsIn, 'URL');
-        sp.delete('sms_in'); sp.delete('sms'); sp.delete('from'); sp.delete('sender');
-        var qs = sp.toString();
-        history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
-      }
-      if (window.__RAYKA_LOCAL) {
-        var lr = window.__RAYKA_LOCAL.role || 'guest';
-        localServerUrl = location.origin;
-        currentUser = { role: lr, uid: 'local-' + lr, username: lr === 'host' ? 'میزبان محلی' : 'مهمان محلی', local: true };
-        connMode = 'sms'; smsReceiver = 'proxy';
-        enterApp(lr);
-        return true;
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  mountIcons();
-  syncThemeUI();
-  syncAuthFormInputsState();
-  if (window.renderSavedLogins) renderSavedLogins();
-  tickClk(true);
-  setInterval(function () { if (!document.hidden) tickClk(false); }, 1000);
-
-  /* Strict Credential Entry: never auto-enter dashboard on reload/launch; always require password or Autofill */
-  (async function bootSession() {
-    if (S.hydrateOfflineCachesFromIdb) { try { await S.hydrateOfflineCachesFromIdb(); } catch (e) {} }
-    if (window.renderSavedLogins) renderSavedLogins();
-    handleUrlStartupParams();
-  })();
-})();
+      var cur = buoys.find(function 
